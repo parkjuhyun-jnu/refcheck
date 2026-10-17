@@ -13,6 +13,9 @@ from pathlib import Path
 
 CONFIG_PATH = Path(__file__).parent / "config.json"
 ENV_PATH = Path(__file__).parent.parent / ".env"
+# 노트북에서는 도서관·학술 API 키(KCI·국립중앙도서관·국회도서관 등)를 모든 에이전트가 함께 쓰는
+# F:\UseAI\_공통\.env 한 곳에 둔다. 프로젝트 .env 값이 우선하고, 이 파일이 없으면(운영 서버) 건너뛴다.
+COMMON_ENV_PATH = Path(__file__).resolve().parent.parent.parent / "_공통" / ".env"
 DEFAULT_MODEL = "claude-opus-5"
 ALLOWED_MODELS = ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"]
 
@@ -41,11 +44,13 @@ _ENV_KEY_NAMES = ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "API_KEY")
 
 
 def _env_all() -> dict:
-    """프로젝트 루트 .env 파일의 모든 변수(이름 대문자 기준)."""
+    """_공통 .env(있으면) 위에 프로젝트 루트 .env를 덮은 모든 변수(이름 대문자 기준)."""
     vals = {}
-    if ENV_PATH.exists():
+    for path in (COMMON_ENV_PATH, ENV_PATH):
+        if not path.exists():
+            continue
         try:
-            for line in ENV_PATH.read_text(encoding="utf-8-sig").splitlines():
+            for line in path.read_text(encoding="utf-8-sig").splitlines():
                 line = line.strip()
                 if not line or line.startswith("#") or "=" not in line:
                     continue

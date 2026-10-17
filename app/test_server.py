@@ -17,15 +17,16 @@ SUBMITTER = {"user_name": "스모크테스트", "org": "기타", "org_etc": "테
 
 
 def env_get(name: str) -> str:
-    """.env에서 값 하나를 읽는다(테스트 전용 최소 구현)."""
-    if not ENV_PATH.exists():
-        return ""
-    for line in ENV_PATH.read_text(encoding="utf-8-sig").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            if k.strip().upper() == name:
-                return v.strip()
+    """.env에서 값 하나를 읽는다(테스트 전용 최소 구현). 없으면 F:\\UseAI\\_공통\\.env."""
+    for path in (ENV_PATH, ENV_PATH.parent.parent / "_공통" / ".env"):
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                if k.strip().upper() == name and v.strip():
+                    return v.strip()
     return ""
 
 
