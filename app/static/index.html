@@ -749,7 +749,7 @@ code{background:var(--accent-soft);padding:1px 6px;border-radius:5px;font-size:1
 // main.py의 APP_VERSION과 반드시 같아야 한다. 서버에 index.html이 덜 복사됐는지
 // 알아내려고 일부러 손으로 박아 두는 값이라 자동 주입하지 않는다.
 // (test_server.py가 두 값이 어긋나면 실패시킨다)
-const UI_VERSION='2026.09.25-01';
+const UI_VERSION='2026.11.17-01';
 const $=id=>document.getElementById(id);
 let pickedFiles=[], styles=[], currentJob=null, pollTimer=null, etaTimer=null, pollFails=0, poll404=0;
 
@@ -1307,7 +1307,7 @@ async function poll(){
 // mismatch는 제목뿐 아니라 저자가 다른 동명 문헌에도 붙는다(RISS 대조) — '서지 불일치'로 아우른다
 const VLABEL={verified:['실존 확인','v-ok'],mismatch:['서지 불일치','v-warn'],not_found:['미확인','v-warn'],
   suspect:['실존 의심','v-bad'],
-  link_ok:['링크 정상','v-ok'],link_dead:['링크 오류','v-warn'],skipped:['대조 생략','v-skip']};
+  link_ok:['링크 정상','v-ok'],link_dead:['링크 오류','v-warn'],link_blocked:['접속 차단 · 브라우저로 확인','v-skip'],skipped:['대조 생략','v-skip']};
 // 근거 레코드 링크 — 판정을 이용자가 원본에서 직접 확인할 수 있게 한다
 function vLinks(it){
   const v=it.verify||{}, m=v.meta||{}, e=it.entry||{};
@@ -1607,7 +1607,7 @@ function valueStrip(res,idx){
   // 철회된 문헌은 검증 자체는 성공해도 '통과'가 아니다 — 한쪽에만 센다
   const isBad=it=>st(it)==='suspect'||(((it.verify||{}).retraction)||{}).severe;
   const pass=items.filter(it=>['verified','link_ok'].includes(st(it))&&!isBad(it)).length;
-  const warn=items.filter(it=>['mismatch','not_found','link_dead'].includes(st(it))).length;
+  const warn=items.filter(it=>['mismatch','not_found','link_dead','link_blocked'].includes(st(it))).length;
   const bad=items.filter(isBad).length;
   const skip=items.filter(it=>!st(it)||st(it)==='skipped').length;
   const nSugg=items.reduce((n,it)=>n+(it.suggestions||[]).length,0);
@@ -1703,7 +1703,7 @@ function fileBodyHtml(job,idx,viewHid){
       if((it.tips||[]).length) keys.push('tips');
       if(ret&&ret.severe) keys.push('retracted');
       if(vst==='suspect') keys.push('suspect');
-      if(['mismatch','not_found','link_dead'].includes(vst)) keys.push('warn');
+      if(['mismatch','not_found','link_dead','link_blocked'].includes(vst)) keys.push('warn');
       if(vst==='suspect'||(ret&&ret.severe)) keys.push('bad');
       if(['verified','link_ok'].includes(vst)&&!(ret&&ret.severe)) keys.push('pass');
       if(!vst||vst==='skipped') keys.push('skip');
@@ -1715,7 +1715,8 @@ function fileBodyHtml(job,idx,viewHid){
         +(v?xrefChipHtml(v):'')
         +(ret?`<span class="vbadge v-bad" style="font-weight:700">⚠ ${esc(ret.label)}</span>`:'')
         +vLinkHtml(it)
-        +(viewHid?'':`<span class="fbbtn" title="이 항목이 어떻게 편집되어야 하는지 요구사항을 보냅니다 (관리자 검토 후 규정 반영)" onclick="openFeedback(${idx},${ii})">✏</span>`)
+        // 지난 결과에도 둔다 — 나중에 검토하다 찾은 것을 보낼 수 있게(2026-11-16 건의)
+        +`<span class="fbbtn" title="이 항목이 어떻게 편집되어야 하는지 요구사항을 보냅니다 (관리자 검토 후 규정 반영)" onclick="openFeedback(${idx},${ii})">✏</span>`
         +'</p>';
       if(it.changed){
         // 원문에서 뺀 것은 결과 문장에 글자가 없으므로 여기서만 보인다(취소선 배경)

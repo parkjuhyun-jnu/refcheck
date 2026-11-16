@@ -81,7 +81,7 @@ app = FastAPI(title="참고문헌 검증 서비스",
 # 화면(index.html)과 프로그램의 버전이 어긋난 채 배포되면 새 기능이 조용히 무시된다.
 # 두 파일에 같은 값을 두고 /api/status에서 대조해 관리자 화면에 경고를 띄운다.
 # 기능을 추가·변경할 때 main.py와 index.html의 APP_VERSION을 함께 올릴 것.
-APP_VERSION = "2026.09.25-01"
+APP_VERSION = "2026.11.17-01"
 
 APP_DIR = Path(__file__).parent
 JOBS: dict[str, dict] = {}
@@ -549,6 +549,27 @@ def _norm_publisher(s: str) -> str:
     return _norm_for_compare(re.sub(r"[\-–—]+", "", s))
 
 
+def _align_en_name(ko_name: str, pos: int, cands: list[str]) -> str:
+    """국문 저자에 맞는 등록 영문 표기 — 같은 자리라도 성씨 로마자가 맞아야 쓴다.
+
+    등록 목록은 순서가 원고와 다르거나 저자가 빠져 있어, 자리만 보고 짝지으면 공저자의
+    표기가 서로 뒤바뀌어 나왔다(이재윤·문주영·김희정 2007: 김희정 ← 문 쪽 표기, 2026-11-16 신고).
+    성씨를 모르는 이름은 판단할 수 없으므로 종전처럼 자리로 짝짓는다.
+    """
+    if not cands:
+        return ""
+    at_pos = cands[pos] if pos < len(cands) else ""
+    if at_pos and cc_mod.names_compatible(ko_name, at_pos):
+        return at_pos
+    hits = [c for c in cands if cc_mod.names_compatible(ko_name, c)]
+    if len(hits) == 1:
+        return hits[0]
+    sur = ko_name[:2] if ko_name[:2] in cc_mod._SURNAME_ROMAN and len(ko_name) >= 3 else ko_name[:1]
+    if not hits and sur not in cc_mod._SURNAME_ROMAN:
+        return at_pos
+    return ""
+
+
 def _author_name_note(ko_name: str, fixed: str, hist: list, cr: str, kci: str) -> str:
     """저자 영문 표기 안내 한 줄 — 권장 표기 + 표기 이력 + 원문 확인 안내.
 
@@ -638,7 +659,13 @@ def _tip_applies(tip: dict, item: dict) -> bool:
     항목에도 AI 대조를 통해 붙던 문제(2026-09-11 신고). 규칙 문구가 DOI 형식을 다루면 항목의
     DOI 표기를 직접 검사해 걸러 낸다.
     """
-    text = f"{tip.get('rule', '')} {tip.get('label', '')}"
+    text = f"{tip.get('rule', '')} {tip.get('label', '')} {tip.get('topic', '')}"
+    if item.get("type") == "law" and "법령" in text and item.get("group") != GROUP_LABEL_CONV:
+        # '연도 없이 법령명. 법률 제N호.'는 한국 법령 제안이다 — 미국 연방법률(Pub. L. No.)에
+        # 붙어 연도를 지우라고 안내하던 문제(2026-11-16 신고)
+        ent = {**(item.get("entry") or {}), "type": "law", "raw": item.get("raw", "")}
+        if formatter.is_foreign_law(ent):
+            return False
     if "doi.org" in text.lower():
         f = item.get("formatted") or ""
         m = _DOI_URL_RE.search(f)
@@ -1158,14 +1185,16 @@ def _process_file(filename: str, data: bytes, options: dict, progress) -> dict:
             v = (verify_results[i] or {}) if verify_results else {}
             meta = v.get("meta") or {}
             kci_au = [authority.norm_en(a) for a in (meta.get("authors_en") or [])]
+            kci_by_ko = {k: authority.norm_en(v) for k, v in (meta.get("authors_en_by_ko") or {}).items()}
             cr_au = [authority.norm_en(a) for a in (meta.get("authors_cr") or [])]
             fixed = authority.lookup(e, _auth)
             for pos, ko in enumerate(e.get("authors") or []):
                 ko_n = authority.norm_ko(ko)
+                kci_en = kci_by_ko.get(ko_n) if kci_by_ko else None
                 note = _author_name_note(
                     ko_n, fixed.get(ko_n, ""), authority.variants(ko_n, _auth),
-                    cr_au[pos] if pos < len(cr_au) else "",
-                    kci_au[pos] if pos < len(kci_au) else "")
+                    _align_en_name(ko_n, pos, cr_au),
+                    kci_en if kci_en is not None else _align_en_name(ko_n, pos, kci_au))
                 if note:
                     name_notes_by_idx.setdefault(i, []).append(note)
     except Exception:

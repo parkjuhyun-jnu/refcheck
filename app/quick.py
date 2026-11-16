@@ -244,6 +244,9 @@ def _lookup_url(client: httpx.Client, url: str) -> tuple[dict, dict]:
     if r is not None and r.status_code < 400:
         return entry, {**base, "status": "link_ok",
                        "detail": f"링크 정상(HTTP {r.status_code})"}
+    if r is not None and r.status_code in verify_mod._BLOCKED_STATUS:
+        return entry, {**base, "status": "link_blocked",
+                       "detail": f"자동 접속이 막힘(HTTP {r.status_code}) — 브라우저로 열어 확인해 주세요"}
     return entry, {**base, "status": "link_dead",
                    "detail": "링크에 접속할 수 없음 — 주소를 확인해 주세요"}
 

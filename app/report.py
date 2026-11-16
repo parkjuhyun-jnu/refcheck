@@ -22,6 +22,7 @@ _AMBER = RGBColor(0x9A, 0x67, 0x00)
 STATUS_LABEL = {
     "verified": "실존 확인", "mismatch": "서지 불일치", "not_found": "미발견",
     "suspect": "실존 의심", "link_ok": "링크 정상", "link_dead": "링크 오류",
+    "link_blocked": "접속 차단(브라우저로 확인)",
     "skipped": "대조 생략",
 }
 
@@ -125,7 +126,7 @@ def _certificate_page(doc: Document, result: dict):
     _h(doc, "검사 결과 요약", level=2)
     verified = s.get("verified", 0)
     warn = sum(1 for it in items
-               if (it.get("verify") or {}).get("status") in ("mismatch", "not_found", "link_dead"))
+               if (it.get("verify") or {}).get("status") in ("mismatch", "not_found", "link_dead", "link_blocked"))
     skipped = sum(1 for it in items
                   if not (it.get("verify") or {}).get("status")
                   or (it.get("verify") or {}).get("status") == "skipped")
@@ -317,6 +318,8 @@ def build_result_docx(result: dict) -> bytes:
                 lab.font.color.rgb = _OK
             elif v.get("status") in ("mismatch", "not_found", "link_dead", "suspect"):
                 lab.font.color.rgb = _WARN
+            elif v.get("status") == "link_blocked":
+                lab.font.color.rgb = _AMBER
             if (v.get("retraction") or {}).get("severe"):
                 lab.font.color.rgb = _WARN
             row.cells[2].paragraphs[0].add_run(v.get("source", "") or "-").font.size = Pt(9)

@@ -330,6 +330,35 @@ _SUBTITLE_COMMON = {
 }
 
 
+# ---------------------------------------------------------------- 자료 성격 판별
+
+def is_foreign_law(e: dict) -> bool:
+    """한국 법령('법률 제N호')이나 그 영문 변환('Act No. N')이 아닌 외국 법률인가.
+
+    미국 연방법률 'Pub. L. No. 114-95 (2015)'처럼 연도를 적는 관행이 따로 있어
+    한국 법령 규칙('연도 없이 법령명. 법률 제N호.')을 얹으면 안 된다.
+    """
+    if e.get("type") != "law" or e.get("lang") != "west" or e.get("is_en_conversion"):
+        return False
+    return not re.search(r"법률\s*제?\s*\d+\s*호|Act\s+No\.?\s*\d+", e.get("raw") or "", re.I)
+
+
+_STANDALONE_DOC_RE = re.compile(
+    r"\b(?:Framework|Manifesto|Guidelines?|Standards|Declaration|Charter|Principles|Code of Ethics)\b",
+    re.I)
+
+
+def is_standalone_doc(e: dict) -> bool:
+    """기관이 낸 기준 문서·선언문인가 — 웹에 있어도 단독 저작이라 서명은 Title Case.
+
+    개인 저자('Smith, J.')가 쓴 웹 글은 문장식 그대로 둔다. 기관 저자는 쉼표 없이 적힌다.
+    """
+    authors = [a for a in (e.get("authors") or []) if (a or "").strip()]
+    if any("," in a for a in authors):
+        return False
+    return bool(_STANDALONE_DOC_RE.search(e.get("title") or ""))
+
+
 # ---------------------------------------------------------------- 형식 변환
 
 def format_entry(e: dict, org: str = "") -> str:
@@ -366,6 +395,12 @@ def format_entry(e: dict, org: str = "") -> str:
             # 학위논문도 단행본과 같이 다룬다 — 학회 원고형식 예시
             # 'Functional Requirements for Bibliographic Records: Final Report.'도
             # Title Case다. 문장식으로 낮추면 고유명사(Australia 등)까지 뭉개진다.
+            title = title_case(title)
+            container = title_case(container)
+        elif t == "web" and is_standalone_doc(e):
+            # 기관이 낸 기준 문서·선언문(Framework·Manifesto·Guidelines 등)은 누리집에 올라 있어도
+            # 단독 저작이므로 단행본처럼 Title Case — 발행기관의 공식 제목도 그렇다
+            # (ACRL Framework·IFLA Manifesto를 문장식으로 낮춘 사례, 2026-11-16 신고)
             title = title_case(title)
             container = title_case(container)
         elif t in ("newspaper", "conference", "web"):
@@ -445,7 +480,10 @@ def format_entry(e: dict, org: str = "") -> str:
             parts.append(seg + ".")
         pub = e.get("publisher", "")
         if pub and (not authors or pub not in ", ".join(e.get("authors", []))):
-            parts.append(pub + ".")
+            # 발행지도 단행본처럼 '출판지: 출판사'로 남긴다(공통기준 Ⅲ-2-(1)) — 보고서만 발행지를
+            # 버려 OECD 두 건만 'Paris:'가 빠지고 다른 서양 단행본과 표기가 갈렸다(2026-11-16 신고)
+            place = f"{e['place']}: " if e.get("place") else ""
+            parts.append(f"{place}{pub}.")
 
     elif t == "newspaper":
         head()
@@ -482,6 +520,13 @@ def format_entry(e: dict, org: str = "") -> str:
             parts.append(seg + ".")
 
     elif t == "law":
+        if is_foreign_law(e):
+            # 외국 법률은 그 나라 인용 관행대로 연도를 둔다 — APA 7판 'Every Student Succeeds Act,
+            # Pub. L. No. 114-95 (2015).' 연도를 지우면 본문 (Every Student Succeeds Act, 2015)와
+            # 짝이 끊긴다(2026-11-16 신고). '연도 없이 법령명. 번호.'는 한국 법령의 기준이다.
+            s = re.sub(r"\s+", " ", (e.get("raw") or "")).strip()
+            if s:
+                return s if s.endswith(".") else s + "."
         # 번호가 비면 '법령명..'이 된다 — 번호가 있을 때만 이어 붙인다
         num = (e.get("report_no") or "").strip()
         base = title.rstrip(".")

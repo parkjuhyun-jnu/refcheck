@@ -67,7 +67,7 @@ def backfill_from_raw(e: dict) -> dict:
     if e.get("type") == "law" and not e.get("report_no"):
         # 법령 번호가 구조화에서 생략되면 '학교도서관진흥법. 법률 제18547호.'가
         # '학교도서관진흥법..'으로 깎인다(2026-09 실측) — 원문에서 결정적으로 복구
-        m = re.search(r"법률\s*제?\s*\d+호|Act\s+No\.?\s*\d+|Chapter\s+[A-Z0-9][A-Z0-9\-\.]*", raw)
+        m = re.search(r"법률\s*제?\s*\d+호|Act\s+No\.?\s*\d+|Pub\.\s*L\.\s*No\.\s*[\d\-]+|Chapter\s+[A-Z0-9][A-Z0-9\-\.]*", raw)
         if m:
             e["report_no"] = m.group(0).strip().rstrip(".")
     if not e.get("doi"):
@@ -180,7 +180,7 @@ def _detect_type(text: str, e: dict) -> str:
     t = text
     if re.search(r"(석사|박사)\s*학위\s*논문|Doctoral dissertation|Master['’]?s thesis|Unpublished (doctoral|master)", t, re.I):
         return "thesis"
-    if re.search(r"법률\s*제?\s*\d+호|공포번호|시행령|시행규칙|(^|\s)Chapter\s+[A-Z0-9][A-Z0-9\-\.]*\.?$", t):
+    if re.search(r"법률\s*제?\s*\d+호|공포번호|시행령|시행규칙|Pub\.\s*L\.\s*No\.|(^|\s)Chapter\s+[A-Z0-9][A-Z0-9\-\.]*\.?$", t):
         return "law"
     if re.search(r"(NAK\s?\d|ISO[/ ]?\d|KS\s?[A-Z]{1,2}\s?\d|IEC\s?\d|Standardization|표준)", t):
         return "standard"
@@ -522,8 +522,8 @@ def _fill_fields(e: dict):
             e["title"] = rest.strip().rstrip(".")
 
     elif t == "law":
-        e["title"] = e["raw"].split(".")[0].strip()
-        m = re.search(r"(법률\s*제?\s*\d+호|Chapter\s+[A-Z0-9\-\.]+)", e["raw"])
+        e["title"] = re.split(r"[\.,]", e["raw"])[0].strip() if "Pub. L." in e["raw"] else e["raw"].split(".")[0].strip()
+        m = re.search(r"(법률\s*제?\s*\d+호|Pub\.\s*L\.\s*No\.\s*[\d\-]+|Chapter\s+[A-Z0-9\-\.]+)", e["raw"])
         if m:
             e["report_no"] = m.group(1)
 

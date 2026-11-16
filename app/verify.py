@@ -14,7 +14,7 @@
 
 결과 dict:
 {status, detail, found_doi, source, retraction, journal, preprint, meta, xref}
-- status: verified|mismatch|not_found|suspect|link_ok|link_dead|skipped
+- status: verified|mismatch|not_found|suspect|link_ok|link_blocked|link_dead|skipped
 - retraction: {type, label, date} | None
 - journal: {flag: ok|warn|unknown, detail} | None
 - preprint: {published_doi, detail} | None
@@ -604,6 +604,7 @@ def _meta_from_kr(m: dict) -> dict:
         # KCI에 저자가 등록한 공식 영문 제목·저자명 — 영문화 목록을 지어내지 않게 한다.
         # 화면 대조표는 META_FIELDS만 읽으므로 여기 실어도 표시에 영향이 없다.
         "title_en": m.get("title_en", ""), "authors_en": m.get("authors_en") or [],
+        "authors_en_by_ko": m.get("authors_en_by_ko") or {},
         "authors": m.get("authors") or [],
         # KCI 논문 상세 페이지 링크용 Control Number — 화면이 '근거 레코드' 링크를 만든다
         "kci_id": m.get("kci_id", ""),
@@ -790,14 +791,35 @@ def _enrich_from_crossref(client: httpx.Client, result: dict, doi: str):
             result["detail"] += f" · ⚠ {lab}{'(' + d + ')' if d else ''} 문헌"
 
 
+# 서버가 자동 접속을 막을 때 돌려주는 응답 — 문서가 없다는 뜻이 아니다. ALA(ala.org)는
+# 브라우저로는 정상인데 서버 접속에는 오류를 돌려줘 '링크 오류'로 나왔다(2026-11-16 신고)
+_BLOCKED_STATUS = {401, 403, 405, 406, 429, 451, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530}
+
+
 def _check_url(client: httpx.Client, url: str) -> tuple[str, str]:
+    """링크 생존 확인 — ('ok' | 'blocked' | 'dead', 안내 문구).
+
+    'dead'는 문서가 없다고 서버가 답한 경우(404·410 등)와 주소 자체가 잘못된 경우만이다.
+    차단·과부하·시간 초과는 'blocked' — 이용자가 브라우저로 열어 보면 되는 경우다.
+    """
     try:
         r = client.get(url, headers=_HEADERS, timeout=_TIMEOUT, follow_redirects=True)
         if r.status_code < 400:
             return "ok", f"링크 정상(HTTP {r.status_code})"
+        if r.status_code in _BLOCKED_STATUS:
+            return "blocked", (f"자동 접속이 막힘(HTTP {r.status_code}) — 문서가 없다는 뜻은 아닙니다. "
+                               "브라우저로 열어 확인해 주세요")
+        if r.status_code in (404, 410):
+            return "dead", f"문서 없음(HTTP {r.status_code}) — 주소를 확인해 주세요"
         return "dead", f"링크 오류(HTTP {r.status_code}) — 확인 필요"
+    except httpx.TimeoutException:
+        return "blocked", "응답 시간 초과 — 서버가 자동 접속을 늦추거나 막는 것일 수 있습니다. 브라우저로 열어 확인해 주세요"
     except Exception:  # InvalidURL 등 httpx.HTTPError 이외 예외 포함
         return "dead", "링크에 접속할 수 없음 — 확인 필요"
+
+
+def _link_status(stt: str) -> str:
+    return {"ok": "link_ok", "blocked": "link_blocked"}.get(stt, "link_dead")
 
 
 def _safe(fn, *args, **kw):
@@ -1438,7 +1460,7 @@ def verify_entry(client: httpx.Client, entry: dict) -> dict:
             # URL이 있는 해외 학위논문은 종전처럼 링크 생존으로 판정한다(링크가 살아 있으면
             # '문제' 항목으로 세지 않는다) — RISS 미수록은 부기만 한다
             stt, det = _check_url(client, entry["url"])
-            result.update(status="link_ok" if stt == "ok" else "link_dead",
+            result.update(status=_link_status(stt),
                           detail=f"{det} · " + ("RISS 조회 실패(일시 오류)" if lookup_err else note))
             return result
         if lookup_err:
@@ -1505,7 +1527,7 @@ def verify_entry(client: httpx.Client, entry: dict) -> dict:
     url = (entry.get("url") or "").strip()
     if url:
         st, detail = _check_url(client, url)
-        result.update(status="link_ok" if st == "ok" else "link_dead", detail=detail)
+        result.update(status=_link_status(st), detail=detail)
         return result
 
     result.update(detail="검증 대상 아님(오프라인 자료)")

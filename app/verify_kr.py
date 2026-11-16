@@ -218,14 +218,21 @@ def kci_article_search(client: httpx.Client, title: str, author: str = "") -> di
         if sim > best_sim:
             authors = [a.text.strip() for a in rec.iter("author") if a.text and a.text.strip()]
             # 저자가 KCI에 등록한 공식 영문 표기. 영문화 목록을 지어내지 않고 이것을 쓴다.
-            authors_en = [_norm_en_author(a.get("english", "")) for a in rec.iter("author")
-                          if a.get("english", "").strip()]
+            # 영문 칸에 한글을 넣은 등록('문주영')은 영문 표기가 아니므로 버린다 — '영, 문 주'처럼
+            # 쪼개져 엉뚱한 저자에게 붙었다(2026-11-16 신고). 영문 칸이 빈 저자가 있으면 목록 위치가
+            # 국문 저자와 어긋나므로, 국문 이름 → 영문 표기 짝(authors_en_by_ko)을 따로 둔다.
+            en_pairs = [((a.text or "").strip(), _norm_en_author(a.get("english", "")))
+                        for a in rec.iter("author")
+                        if a.get("english", "").strip() and not re.search(r"[가-힣]", a.get("english", ""))]
+            authors_en = [en for _ko, en in en_pairs]
+            authors_en_by_ko = {re.sub(r"\s+", "", ko): en for ko, en in en_pairs if ko}
             best_sim = sim
             best = {
                 "title": art_title,
                 "authors": authors,
                 "title_en": title_en,
                 "authors_en": authors_en,
+                "authors_en_by_ko": authors_en_by_ko,
                 "container": g(".//journal-name", ".//journalName"),
                 "year": re.sub(r"\D", "", g(".//pub-year", ".//pubYear", ".//issue-date"))[:4],
                 "volume": g(".//volume"),
