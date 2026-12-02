@@ -542,12 +542,53 @@ def structure_entries_ai(raws: list[str]) -> list[dict]:
             except AIError:
                 break  # 재시도 실패는 아래 규칙 엔진 대체로 처리
     from rules import structure_entry
+    for gi in list(done):
+        tidy_ai_entry(done[gi])
     for gi, raw in pairs:
         if gi not in done:
             e = structure_entry(raw)
             e["notes"].append("AI 구조화 누락 — 규칙 엔진으로 대체, 확인 필요")
             done[gi] = e
     return [done[gi] for gi, _ in pairs]
+
+
+# 표준·특허라고 볼 근거(규격 번호, 특허 번호). 'standards'가 든 주소(ala.org/acrl/standards/…)나
+# 'Framework' 같은 지침 문서는 웹 문서다.
+_STANDARD_EVIDENCE_RE = re.compile(
+    r"NAK\s?\d|ISO[/ ]?\d|KS\s?[A-Z]{1,2}\s?\d|IEC\s?\d|ANSI|NISO\s+Z|IEEE\s+(Std\.?\s*)?\d|BS\s?\d|DIN\s?\d"
+    r"|Standardization|표준|특허|Patent|실용신안", re.I)
+_FUTURE_NOTE_RE = re.compile(r"미래|future", re.I)
+# 법령 항목에 AI가 붙이는 '공법 번호 기재됨, 추가 서지사항 확인 필요' 류 메모. 법령은 '법령명. 공포번호.'가
+# 전부라 번호가 있으면 더 확인할 서지사항이 없다(2026-12-02 실측: NCLB, ESSA).
+_LAW_NOTE_RE = re.compile(r"Pub\.?\s*L|공법|공포|법률\s*번호|법령|서지\s*사항|발행\s*(년|연도)|연도|제정", re.I)
+
+
+def tidy_ai_entry(e: dict) -> dict:
+    """AI 구조화 결과의 알려진 오판을 바로잡는다(2026-12-02 운영 서버 실측).
+
+    ① 규격·특허 번호가 없는 '표준' 유형 → 규칙 엔진 유형으로. ACRL Framework를 표준으로 보아
+       'Association of College and Research Libraries. (2016). … https://…'처럼 'ACRL.'과
+       'Available:'을 지웠다.
+    ② 올해 이하 발행년에 단 '미래 시점' 메모 — 프롬프트에 오늘 날짜를 주어도 남는다(김혜진 2026).
+    ③ 공포번호가 있는 법령에 단 '공법 번호 기재됨, 추가 서지사항 확인 필요' 류 메모.
+    """
+    raw = e.get("raw") or ""
+    notes = [str(n) for n in (e.get("notes") or [])]
+    if e.get("type") == "standard" and not _STANDARD_EVIDENCE_RE.search(raw):
+        from rules import structure_entry
+        r = structure_entry(raw)
+        e["type"] = r["type"] if r["type"] not in ("standard", "unknown") else ("web" if e.get("url") else "report")
+        for k in ("container", "publisher", "place", "url"):
+            if not e.get(k) and r.get(k):
+                e[k] = r[k]
+    y = re.match(r"\d{4}", str(e.get("year") or ""))
+    if y and int(y.group()) <= int(time.strftime("%Y")):
+        notes = [n for n in notes if not _FUTURE_NOTE_RE.search(n)]
+    if e.get("type") == "law" and (e.get("report_no") or re.search(
+            r"Pub\.\s*L\.\s*No\.|Act\s+No\.|법률\s*제?\s*\d+호|령\s*제?\s*\d+호|조례\s*제?\s*\d+호", raw)):
+        notes = [n for n in notes if not _LAW_NOTE_RE.search(n)]
+    e["notes"] = notes
+    return e
 
 
 def format_custom_style_ai(entries: list[dict], style: dict,

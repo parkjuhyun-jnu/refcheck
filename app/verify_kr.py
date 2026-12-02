@@ -904,6 +904,11 @@ def _author_match(au: str, rec_authors: list[str]) -> bool:
     if _HANGUL_RE.search(au):
         a = re.sub(r"(외|등)$", "", a)
         return any(a and (a in _norm(x) or _norm(x) in a) for x in rec_authors if _norm(x))
+    # 로마자 원고 저자와 한글 레코드 저자는 글자로 비교할 수 없다 — 국문 논문의 영문 표기 항목
+    # ('Lim, Jeong-Hoon' / RISS '임정훈')을 '저자가 다름'으로 알리던 오판(2026-12-02 실측).
+    # _riss_authors가 한글 이름이 있으면 로마자 병기를 버리므로 여기서 판단을 유보한다.
+    if all(_HANGUL_RE.search(x) for x in rec_authors if x.strip()):
+        return True
     # 로마자: 'Poppe, R. L.' → poppe / 'Rebecca Poppe' → poppe
     sur = au.split(",", 1)[0] if "," in au else au.split()[-1]
     sur = _norm(sur)

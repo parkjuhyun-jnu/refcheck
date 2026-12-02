@@ -158,4 +158,43 @@ after = cc(BODY_AFTER, REFS_AFTER)
 ok(not after["cited_not_listed"] and not after["listed_not_cited"] and not after["law_cite_form"],
    f"게재본은 깨끗함(누락 {after['cited_not_listed']}, 미인용 {after['listed_not_cited']})")
 
+# ---- 운영 서버 AI 경로에서 드러난 오판(2026-12-02 실측) — AI 응답을 흉내 낸 항목으로 고정
+print("[6] AI 구조화 뒤처리, 로마자 저자 대조")
+import aiengine  # noqa: E402
+import verify_kr  # noqa: E402
+
+acrl_raw = ("Association of College and Research Libraries (2016). Framework for Information Literacy for "
+            "Higher Education. ACRL. Available: https://www.ala.org/acrl/standards/ilframework")
+ai = rules.new_entry(acrl_raw)
+ai.update(type="standard", lang="west", authors=["Association of College and Research Libraries"], year="2016",
+          title="Framework for Information Literacy for Higher Education",
+          url="https://www.ala.org/acrl/standards/ilframework")
+aiengine.tidy_ai_entry(ai)
+ok(ai["type"] == "web", f"규격 번호 없는 '표준'은 웹 문서로(실제 {ai['type']})")
+ok(formatter.format_entry(ai) == acrl_raw, f"ACRL 서식 보존(실제 {formatter.format_entry(ai)})")
+iso = rules.new_entry("ISO 15489-1:2016. Information and documentation — Records management.")
+iso.update(type="standard")
+ok(aiengine.tidy_ai_entry(iso)["type"] == "standard", "ISO 규격은 표준 유지")
+
+kim = rules.new_entry("김혜진 (2026). 최단거리 네트워크를 활용한 리터러시 개념의 구조적 이동 분석. "
+                      "한국문헌정보학회지, 60(1), 195-219.")
+kim.update(type="journal", lang="ko", year="2026",
+           notes=["발행년이 미래 시점(2026)에 해당하여 확인 필요", "면수 확인 필요"])
+ok(aiengine.tidy_ai_entry(kim)["notes"] == ["면수 확인 필요"], f"올해 발행년의 '미래' 메모 삭제(실제 {kim['notes']})")
+far = rules.new_entry("홍길동 (2999). 가상의 논문.")
+far.update(year="2999", notes=["발행년이 미래 시점(2999)에 해당하여 확인 필요"])
+ok(aiengine.tidy_ai_entry(far)["notes"], "정말 미래인 연도의 메모는 남김")
+
+for raw, num, note in (("Every Student Succeeds Act, Pub. L. No. 114-95 (2015).", "Pub. L. No. 114-95",
+                        "Pub. L. No. 114-95로 공법 번호 기재됨; 추가 서지사항 확인 필요"),
+                       ("No Child Left Behind Act of 2001, Pub. L. No. 107-110 (2002).", "Pub. L. No. 107-110",
+                        "Pub. L. No. 107-110으로 기재됨, 법령 공포 세부정보 확인 필요")):
+    law = rules.new_entry(raw)
+    law.update(type="law", lang="west", title=raw.split(",")[0], report_no=num, notes=[note])
+    ok(not aiengine.tidy_ai_entry(law)["notes"], f"공포번호 있는 법령의 군더더기 메모 삭제({raw[:30]})")
+
+ok(verify_kr._author_match("Lim, Jeong-Hoon", ["임정훈"]), "로마자 저자와 한글 레코드 저자는 판단 유보")
+ok(not verify_kr._author_match("Smith, J.", ["Brown, A."]), "로마자끼리 다르면 여전히 불일치")
+ok(not verify_kr._author_match("임정훈", ["김철수"]), "한글끼리 다르면 여전히 불일치")
+
 print(f"\n전체 {_PASS}건 통과")
