@@ -2,7 +2,7 @@
 """2026-11-16 신고 다섯 건 회귀 테스트(네트워크 불필요).
 
 문헌정보학 리터러시 지적구조 논문(38건) 검증에서 나온 지적:
- [1] 미국 연방법률에 한국 법령 규칙(연도 삭제)이 적용됨
+ [1] 미국 연방법률에 한국 법령 규칙(연도 삭제)이 적용됨 — 2026-12-02 편집위원회 결정으로 뒤집음(연도 삭제가 맞음)
  [2] 보고서 유형만 발행지가 빠짐(OECD 'Paris:')
  [3] 기관 기준 문서·선언문 제목을 문장식으로 낮춤
  [4] KCI 등록 영문 표기가 공저자끼리 뒤바뀌어 표시됨
@@ -34,25 +34,29 @@ def ok(cond, label):
     print(f"  ✓ {label}")
 
 
-print("[1] 외국 법률은 연도를 남긴다")
+print("[1] 외국 법률도 '법령명. 공포번호.' — 2026-12-02 뒤집음")
+# 11-16 신고를 받아 외국 법률은 연도를 남기게 했으나, 같은 논문의 게재 과정에서 한국문헌정보학회
+# 편집위원회가 'Every Student Succeeds Act. Pub. L. No. 114-95.'로 고치라고 하였다(공통기준 예시와 같음).
+# 자세한 회귀 테스트는 test_kslis_604.py.
 essa = rules.structure_entry("Every Student Succeeds Act, Pub. L. No. 114-95 (2015).")
 ok(essa["type"] == "law", "Pub. L. No. → 법령 유형")
-ok(formatter.format_entry(essa) == "Every Student Succeeds Act, Pub. L. No. 114-95 (2015).",
-   "ESSA 연도 (2015) 유지")
+ok(formatter.format_entry(essa) == "Every Student Succeeds Act. Pub. L. No. 114-95.",
+   "ESSA → 법령명. 공포번호.(연도 삭제)")
 nclb = {**rules.new_entry("No Child Left Behind Act of 2001, Pub. L. No. 107-110 (2002)."),
         "type": "law", "lang": "west", "title": "No Child Left Behind Act of 2001",
         "report_no": "Pub. L. No. 107-110", "year": "2002"}
-ok(formatter.format_entry(nclb).endswith("107-110 (2002)."), "AI 구조화 꼴(NCLB)도 연도 유지")
+ok(formatter.format_entry(nclb) == "No Child Left Behind Act of 2001. Pub. L. No. 107-110.",
+   "AI 구조화 꼴(NCLB)도 같은 꼴")
 kr = rules.structure_entry("도서관법. 법률 제19592호.")
 ok(formatter.format_entry(kr) == "도서관법. 법률 제19592호.", "한국 법령은 종전대로 연도 없음")
 conv = {**rules.new_entry("Library Act. Act No. 19592."), "type": "law", "lang": "west",
         "title": "Library Act", "report_no": "Act No. 19592"}
 ok(not formatter.is_foreign_law(conv), "한국 법령의 영문 변환(Act No.)은 외국 법률이 아님")
-tip = {"rule": "한국 법령은 연도 없이 '법령명. 법률 제N호.'", "topic": "법령", "label": ""}
-ok(not main._tip_applies(tip, {"type": "law", "raw": essa["raw"], "group": "서양문헌",
-                               "entry": {"lang": "west"}}), "법령 작성 제안을 미국 법률에 붙이지 않음")
-ok(main._tip_applies(tip, {"type": "law", "raw": kr["raw"], "group": "국내문헌",
-                           "entry": {"lang": "ko"}}), "한국 법령에는 법령 작성 제안 유지")
+tip = {"rule": "법령은 연도 없이 '법령명. 공포번호.'", "topic": "법령", "label": ""}
+ok(main._tip_applies(tip, {"type": "law", "raw": essa["raw"], "group": "서양문헌",
+                           "entry": {"lang": "west"}}), "연도 붙은 미국 법률에는 법령 작성 제안을 붙임")
+ok(not main._tip_applies(tip, {"type": "law", "raw": kr["raw"], "group": "국내문헌",
+                               "entry": {"lang": "ko"}}), "이미 규칙대로 쓴 법령에는 붙이지 않음")
 
 print("[2] 보고서도 발행지를 남긴다")
 oecd = {**rules.new_entry(""), "type": "report", "lang": "west", "authors": ["OECD"], "year": "2019",

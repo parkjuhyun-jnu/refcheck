@@ -397,7 +397,13 @@ def build_result_docx(result: dict) -> bytes:
             p.add_run("국문 목록에 있으나 원고의 영문 변환 목록에서 짝을 찾지 못한 문헌 (변환 누락 여부 확인)").bold = True
             for c in cc["conversion_missing"]:
                 doc.add_paragraph(f"· {c.get('authors') or ''} ({c.get('year', '')}) — {c.get('raw', '')}").runs[0].font.size = Pt(9)
-        if not cc.get("cited_not_listed") and not cc.get("listed_not_cited") and not cc.get("conversion_missing"):
+        if cc.get("law_cite_form"):
+            p = doc.add_paragraph()
+            p.add_run("법령을 연도로 인용한 곳 (공포번호로 고칠 것)").bold = True
+            for c in cc["law_cite_form"]:
+                doc.add_paragraph(f"· {c['name']}({c['year']}) — “…{c['snippet']}…” ({c['note']})").runs[0].font.size = Pt(9)
+        if not cc.get("cited_not_listed") and not cc.get("listed_not_cited") and not cc.get("conversion_missing") \
+                and not cc.get("law_cite_form"):
             doc.add_paragraph("이상 없음 — 본문 인용과 참고문헌 목록이 서로 일치합니다.")
 
     # ── 건전성 리포트

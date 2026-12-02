@@ -749,7 +749,7 @@ code{background:var(--accent-soft);padding:1px 6px;border-radius:5px;font-size:1
 // main.py의 APP_VERSION과 반드시 같아야 한다. 서버에 index.html이 덜 복사됐는지
 // 알아내려고 일부러 손으로 박아 두는 값이라 자동 주입하지 않는다.
 // (test_server.py가 두 값이 어긋나면 실패시킨다)
-const UI_VERSION='2026.11.17-01';
+const UI_VERSION='2026.12.02-01';
 const $=id=>document.getElementById(id);
 let pickedFiles=[], styles=[], currentJob=null, pollTimer=null, etaTimer=null, pollFails=0, poll404=0;
 
@@ -1841,7 +1841,14 @@ function fileBodyHtml(job,idx,viewHid){
           h+=`<div class="issue" style="color:var(--amber)">· ${esc(c.authors||'')} (${esc(c.year)}) — ${esc(c.raw)}</div>`;
         h+='</div>';
       }
-      if(!cc.cited_not_listed.length&&!cc.listed_not_cited.length&&!(cc.conversion_missing||[]).length)
+      // 법령을 (법령명, 연도)로 인용한 곳 — 한국문헌정보학회 편집위원회 지적(2026-11-22)
+      if((cc.law_cite_form||[]).length){
+        h+='<div style="margin-top:6px"><b style="color:var(--amber)">법령을 연도로 인용한 곳</b> <span class="hint">(공포번호로 고치세요 — (법령명, 공포번호))</span>';
+        for(const c of cc.law_cite_form)
+          h+=`<div class="issue" style="color:var(--amber)">· ${esc(c.name)}(${esc(c.year)}) — “…${esc(c.snippet)}…”</div>`;
+        h+='</div>';
+      }
+      if(!cc.cited_not_listed.length&&!cc.listed_not_cited.length&&!(cc.conversion_missing||[]).length&&!(cc.law_cite_form||[]).length)
         h+='<div class="chip ok" style="display:inline-block">이상 없음 — 본문 인용과 목록이 일치합니다</div>';
     }
 

@@ -117,6 +117,10 @@ _CONT_PATTERNS = [
     re.compile(r"^[a-z]"),                                       # 소문자 시작(영문 계속줄)
     re.compile(r"^[\d\-–—,\.\s]+$"),                             # 면수 조각
     re.compile(r"^[&,;::\)\]]"),
+    # PDF에서 접힌 줄 — 발행지('Norwood, NJ: Ablex.')나 수록지('한국문헌정보학회지, 53(2), 49-68.')로
+    # 시작하는 줄은 저자처럼 보여도 새 항목이 아니다(2026-12-02, 한국문헌정보학회지 60(4) 발행본)
+    re.compile(r"^[A-Z][A-Za-z\.\s]{1,30},\s*[A-Z]{2}\s*:\s"),
+    re.compile(r"^[가-힣A-Za-z·․&\s]{2,60},\s*\d+\s*\(\s*\d+[\-–]?\d*\s*\)\s*,"),
 ]
 
 
@@ -125,10 +129,14 @@ def _looks_like_continuation(line: str) -> bool:
 
 
 _STRONG_START = re.compile(r"^.{0,60}?[\((]\s*(?:18|19|20)\d{2}[a-z]?\s*[\))]")
+# 미국 연방법률 'Every Student Succeeds Act. Pub. L. No. 114-95.' / 'No Child Left Behind Act of 2001,
+# Pub. L. No. 107-110 (2002).' — 연도 괄호가 없거나 뒤에 있어 앞 항목에 붙어 버렸다(2026-12-02 실측)
+_US_LAW_START = r"^[A-Z][A-Za-z0-9\-' ]{2,90}Act(?:\s+of\s+\d{4})?\s*[\.,]\s*Pub\.\s*L\.\s*No\."
 _LAW_START = re.compile(r"^[가-힣·\s]{2,30}(?:법|시행령|시행규칙|조례|규칙)\s*[\.。]?\s*"
                         r"(?:법률|대통령령|교육부령|총리령|조례)?\s*제\s*\d+\s*호"
                         r"|^[A-Z][A-Za-z\-' ]{2,90}(?:Act|Decree|Ordinance|Rule|Regulation)s?\.\s*"
-                        r"(?:Act|Decree|Presidential Decree)?\s*No\.")
+                        r"(?:Act|Decree|Presidential Decree)?\s*No\."
+                        r"|" + _US_LAW_START)
 
 
 def _is_strong_start(s: str) -> bool:
@@ -170,6 +178,8 @@ def _looks_like_start(s: str) -> bool:
         return True
     if re.match(r"^[A-Z][A-Za-z\-' ]{2,90}(?:Act|Decree|Ordinance|Rule|Regulation)s?\.\s*(?:Act|Decree|Presidential Decree)?\s*No\.", s):
         return True
+    if re.match(_US_LAW_START, s):
+        return True
     # 한자·일문
     if re.match(r"^[一-鿿぀-ゟ゠-ヿ]{2,}", s):
         return True
@@ -192,7 +202,11 @@ def split_entries(section_text: str) -> list[str]:
         if _is_conv_heading_line(raw_line):
             continue  # 영문 변환 소절 표제 줄 — 문헌이 아니다(직전 항목에 붙지 않게)
         # 직전 줄이 문장부호 없이 끝났으면 접힌 줄이다 — 다음 줄이 '틀림없는 새 항목'이 아닌 한 이어 붙인다
-        prev_open = bool(cur) and not re.search(r"[.。?!」』\]\)]\s*$", cur[-1])
+        # 주소로 끝난 줄은 항목이 끝난 것이다 — 'Available: https://…' 다음 줄의 긴 기관 저자
+        # 'International Federation of Library Associations and Institutions & UNESCO (2022)'는
+        # (연도)가 60자 밖이라 접힌 줄로 붙었다(2026-12-02, 한국문헌정보학회지 60(4) 게재 논문)
+        prev_open = bool(cur) and not re.search(r"[.。?!」』\]\)]\s*$", cur[-1]) \
+            and not re.search(r"(?:https?://|\bdoi\.org/)\S+\s*$", cur[-1])
         if cur and (_looks_like_continuation(raw_line)
                     or (prev_open and not _is_strong_start(s))):
             cur.append(s)

@@ -37,6 +37,15 @@ _LAW_CITE = re.compile(
     r")"
 )
 _LAW_QUOTE = re.compile(r"「\s*(" + _LAW_NAME + r")\s*」")                      # 「학교도서관진흥법」
+# 괄호 인용 '(법령명, 공포번호)' — 한국문헌정보학회 편집위원회가 요구한 꼴(60(4), 2026-11-22):
+# (도서관법, 법률 제21588호) / (No Child Left Behind Act of 2001, Pub. L. No. 107-110)
+_WEST_LAW_NAME = r"[A-Z][A-Za-z\-']+(?:\s+[A-Za-z\-']+){0,10}?\s+Act(?:\s+of\s+\d{4})?"
+_LAW_NO = (r"(?:(?:법률|대통령령|교육부령|총리령|조례)\s*제\s*\d+\s*호"
+           r"|Pub\.\s*L\.\s*No\.\s*\d+[\-–]\d+|Act\s+No\.\s*\d+)")
+_LAW_PAREN = re.compile(r"[(（]\s*(" + _LAW_NAME + r"|" + _WEST_LAW_NAME + r")\s*,\s*" + _LAW_NO + r"\s*[)）]")
+# 법령을 연도로 인용한 것 '(Every Student Succeeds Act, 2015)' — 목록과 짝은 맞아도 꼴이 틀렸다
+_LAW_YEAR_SEG = re.compile(r"^\s*(" + _LAW_NAME + r"|" + _WEST_LAW_NAME + r")\s*,\s*((?:1[89]|20)\d{2})\s*$")
+LAW_YEAR_NOTE = "법령은 연도 대신 공포번호로 인용 — (법령명, 공포번호). 예: (도서관법, 법률 제21588호)"
 
 _STOPWORDS_KO = {"그림", "부록", "제시", "발행", "개정", "조사", "연구", "분석", "결과", "이용", "적용", "기준",
                  "차이", "현황", "비교", "변화", "증가", "감소", "연수", "근속연수", "수준", "분포", "방법", "대상",
@@ -63,9 +72,17 @@ def extract_citations(body_text: str) -> list[dict]:
     """본문에서 (이름, 연도) 인용 후보 추출. 법령 인용은 연도 '' + law=True."""
     found: dict[tuple, dict] = {}
 
-    def add(name: str, year: str, snippet: str, law: bool = False, co: bool = False):
+    def add(name: str, year: str, snippet: str, law: bool = False, co: bool = False,
+            law_year: str = ""):
         name = name.strip().rstrip(",")
         if not name or name in _STOPWORDS_KO or name in _STOPWORDS_WEST:
+            return
+        if law_year:
+            # 연도로 인용한 법령 — 목록 대조는 법령명으로 하고, 꼴만 따로 알린다
+            key = (name, "law")
+            if key not in found:
+                found[key] = {"name": name, "year": "", "law": True, "law_year": law_year,
+                              "snippet": snippet.strip()[:90]}
             return
         if re.fullmatch(r"[가-힣]+다", name):
             # '시행되었다(2025)' 같은 서술어+연도 괄호 — '다'로 끝나는 국내 저자명은
@@ -88,18 +105,37 @@ def extract_citations(body_text: str) -> list[dict]:
         inner = m.group(1)
         if re.search(r"https?://|표\s*\d|그림\s*\d|Figure|Table", inner):
             continue
+        prev_first = ""
         for seg in inner.split(";"):
             seg = seg.strip()
+            if prev_first and re.fullmatch(r"(?:" + _YEAR + r")(?:\s*,\s*(?:" + _YEAR + r"))*", seg):
+                # '(OECD, 2013; 2019)' — 이름을 줄인 같은 저자의 다른 해(2026-12-02 실측)
+                for year in re.findall(_YEAR, seg):
+                    add(prev_first, year, m.group(0))
+                continue
+            prev_first = ""
+            if re.search(_LAW_NO, seg):
+                continue          # '(○○법, 법률 제N호)' — 아래 법령 인용에서 센다(법령명 속 2001을 연도로 읽지 않게)
+            ly = _LAW_YEAR_SEG.match(seg)
+            if ly and ly.group(1) not in _LAW_STOP and len(ly.group(1)) >= 3:
+                add(ly.group(1), "", m.group(0), law_year=ly.group(2))
+                continue
             years = re.findall(_YEAR, seg)
             if not years:
                 continue
             ym = re.search(_YEAR, seg)
+            if re.match(r"[A-Z0-9]|[가-힣](?<!년)", seg[ym.end():ym.end() + 1]) or seg[: ym.start()].rstrip().endswith("-"):
+                # 연구과제 번호 'NRF-2026S1A5C4021634'·'2022개정교육과정'의 숫자는 연도가 아니다
+                continue
             name_part = seg[: ym.start()].strip().rstrip(",").strip()
+            # 'Association of College and Research Libraries [ACRL], 2016' — 대괄호 약어는 떼고 정식 이름으로
+            name_part = re.sub(r"\s*\[[^\]]{1,15}\]", "", name_part).strip()
             name_part = re.sub(r"\s*(외|et al\.?|&.*|와$|과$)\s*$", "", name_part).strip().rstrip(",")
             # 복수 저자 표기 "김영석, 이용재" → 첫 저자
             parts = [x.strip() for x in re.split(r"[,·]", name_part) if x.strip()]   # 'and'로는 안 나눈다(기관명 속 and)
             first = parts[0] if parts else ""
             if re.fullmatch(_KO_NAME + r"|" + _WEST_NAME + r"|" + _CJK_NAME, first):
+                prev_first = first
                 # 한 저자의 여러 해 '(全国学校図書館協議会, 2025a, 2025b)'는 해마다 인용으로 센다
                 for year in years:
                     add(first, year, m.group(0))
@@ -121,7 +157,7 @@ def extract_citations(body_text: str) -> list[dict]:
         add(m.group(1), m.group(2), m.group(0))
 
     # 법령 인용(연도 없음)
-    for rx in (_LAW_CITE, _LAW_QUOTE):
+    for rx in (_LAW_CITE, _LAW_QUOTE, _LAW_PAREN):
         for m in rx.finditer(body_text):
             name = m.group(1)
             if name in _LAW_STOP or len(name) < 3:
@@ -254,11 +290,15 @@ def _law_key(entry: dict) -> str:
     raw = (entry.get("raw") or "").strip()
     if entry.get("type") == "law":
         cand = entry.get("title") or (entry.get("authors") or [""])[0] or raw
-    elif re.match(r"^" + _LAW_NAME + r"\s*[\.。]?\s*(?:법률|대통령령|교육부령|총리령|조례)\s*제\s*\d+\s*호", raw):
+    elif re.match(r"^" + _LAW_NAME + r"\s*[\.。]?\s*(?:법률|대통령령|교육부령|총리령|조례)\s*제\s*\d+\s*호", raw) \
+            or re.match(r"^" + _WEST_LAW_NAME + r"\s*[\.,]\s*" + _LAW_NO, raw):
         cand = raw
     else:
         return ""
     m = re.match(r"^\s*(" + _LAW_NAME + r")", cand)
+    if not m:
+        # 외국 법률 'Every Student Succeeds Act' — 법령명이 Act로 끝날 때만(단행본 제목 오인 방지)
+        m = re.match(r"^\s*(" + _WEST_LAW_NAME + r")(?=\s*(?:[\.,]|$))", cand)
     return _norm_name(m.group(1)) if m else ""
 
 
@@ -280,6 +320,7 @@ def cross_check(body_text: str, entries: list[dict]) -> dict:
 
     ref_names = {k[0] for k in all_ref_keys}
     cited_not_listed = []
+    law_cite_form = []          # 법령을 (법령명, 연도)로 인용한 곳 — 공포번호로 고칠 것
     matched_keys: set[tuple[str, str]] = set()
     matched_entries: set[int] = set()
     # 본문에 인용된 이름별 연도 — '교육부(2024)'만 인용된 원고에서 목록의 '교육부 (2025)'를
@@ -291,6 +332,9 @@ def cross_check(body_text: str, entries: list[dict]) -> dict:
             cited_years.setdefault(name.lower(), set()).add(c["year"])
             continue
         if c.get("law"):
+            if c.get("law_year"):
+                law_cite_form.append({"name": name, "year": c["law_year"], "snippet": c["snippet"],
+                                      "note": LAW_YEAR_NOTE})
             lk = _norm_name(name)
             hit_i = law_keys.get(lk)
             if hit_i is None:
@@ -317,6 +361,15 @@ def cross_check(body_text: str, entries: list[dict]) -> dict:
             hit = next((k for k in all_ref_keys
                         if k[1] == c["year"] and len(k[0]) >= 4
                         and (k[0].startswith(name) or name.startswith(k[0]))), None)
+        if hit is None and re.fullmatch(r"[A-Z][A-Z&\-]{1,9}", name):
+            # 약어 인용 '(IFLA, 2021)' ↔ 목록 'International Federation of Library Associations and
+            # Institutions (2021). IFLA School Library Manifesto. IFLA.' — 같은 해 항목 원문에 그 약어가
+            # 낱말로 들어 있으면 같은 문헌으로 본다(2026-12-02, 한국문헌정보학회지 60(4) 게재 논문)
+            acr = re.compile(r"(?<![A-Za-z])" + re.escape(name) + r"(?![A-Za-z])")
+            for j, (e_j, ks_j) in enumerate(zip(entries, per_entry_keys)):
+                if any(k[1] == c["year"] for k in ks_j) and acr.search(e_j.get("raw") or ""):
+                    matched_entries.add(j)
+                    hit = next(iter(ks_j))
         if hit:
             matched_keys.add(hit)
         else:
@@ -401,6 +454,7 @@ def cross_check(body_text: str, entries: list[dict]) -> dict:
         "citations_found": len(citations),
         "cited_not_listed": cited_not_listed,
         "listed_not_cited": listed_not_cited,
+        "law_cite_form": law_cite_form,
     }
 
 

@@ -180,7 +180,10 @@ def _detect_type(text: str, e: dict) -> str:
     t = text
     if re.search(r"(석사|박사)\s*학위\s*논문|Doctoral dissertation|Master['’]?s thesis|Unpublished (doctoral|master)", t, re.I):
         return "thesis"
-    if re.search(r"법률\s*제?\s*\d+호|공포번호|시행령|시행규칙|Pub\.\s*L\.\s*No\.|(^|\s)Chapter\s+[A-Z0-9][A-Z0-9\-\.]*\.?$", t):
+    # 'Libraries Act. Act No. 21588.'(한국 법령의 영문 표기)도 법령이다 — 못 잡으면
+    # 'Act, Libraries (n.d.). Act No. 21588.'로 깨졌다(2026-12-02 실측)
+    if re.search(r"법률\s*제?\s*\d+호|공포번호|시행령|시행규칙|Pub\.\s*L\.\s*No\.|(?<![A-Za-z])Act\s+No\.\s*\d+\.?\s*$"
+                 r"|(^|\s)Chapter\s+[A-Z0-9][A-Z0-9\-\.]*\.?$", t):
         return "law"
     if re.search(r"(NAK\s?\d|ISO[/ ]?\d|KS\s?[A-Z]{1,2}\s?\d|IEC\s?\d|Standardization|표준)", t):
         return "standard"
@@ -199,7 +202,13 @@ def _detect_type(text: str, e: dict) -> str:
     # 학술지: 권(호) 또는 "학회지/Journal" 단서
     if re.search(r"[,\s]\d{1,4}\s*\(\d{1,3}\)\s*[,::]", t) or re.search(r"[,\s]\d{1,4}\s*[,::]\s*\d{1,5}\s*[-–]\s*\d{1,5}", t):
         return "journal"
-    if re.search(r"(학회지|학보|저널|논집|논총|연구\s*[,\.]|Journal|Review|Quarterly|Research|Bulletin|Proceedings)[\s,\.]", t):
+    # 학술지 낱말은 저자부를 뺀 나머지에서 찾는다 — 기관 저자 'Association of College and Research
+    # Libraries (2016)'의 Research를 학술지 단서로 읽어 웹 문서를 학술지로 돌리고 'Available:'을
+    # 지웠다(2026-12-02 실측)
+    # APA 머리 '저자 (연도).'만 뗀다 — Chicago 꼴 '… Advances in Consumer Research 13 (1987): 208-212.'의
+    # '(1987):'는 수록지 뒤라 떼면 학술지 단서까지 사라진다
+    t_rest = re.sub(r"^.{0,200}?\(\s*(?:18|19|20)\d{2}[^)]{0,20}\)\s*\.", "", t, count=1)
+    if re.search(r"(학회지|학보|저널|논집|논총|연구\s*[,\.]|Journal|Review|Quarterly|Research|Bulletin|Proceedings)[\s,\.]", t_rest):
         return "journal"
     if re.search(r"제?\s*\d{1,3}\s*권\s*제?\s*\d{1,3}\s*호", t):
         return "journal"
@@ -249,8 +258,13 @@ def _split_author_title(text: str, e: dict):
     # A) 표준형: 저자 (연도). 나머지 — 70자 안에 연도 괄호가 있거나, 그보다 길어도 앞부분이
     #    저자 나열('Wine, L. D., Pribesh, S., Kimmel, S. C., Dickinson, G., & Church, A. P.' 78자)이면.
     #    5인 이상 서양 저자가 70자 제한에 걸려 'Wine, L. (2023). D., Pribesh…'로 깨지던 문제(2026-09-18 실측)
+    #    기관 저자도 길다 — 'International Federation of Library Associations and Institutions & UNESCO
+    #    (2022)'(78자)가 저자를 잃었다(2026-12-02 실측). 마침표 없는 기관 이름이면 받아들인다.
+    head_txt = text[: year_paren.start()] if year_paren else ""
     if year_paren and (year_paren.start() <= 70 or
-                       (year_paren.start() <= 220 and _looks_like_author_list(text[: year_paren.start()]))):
+                       (year_paren.start() <= 220 and _looks_like_author_list(head_txt)) or
+                       (year_paren.start() <= 200 and _ORG_AUTHOR_RE.search(head_txt)
+                        and "." not in head_txt.strip())):
         before = text[: year_paren.start()].strip().rstrip(".,")
         after = text[year_paren.end():].strip().lstrip(".,").strip()
         if before:
@@ -297,7 +311,11 @@ def _looks_like_author_list(s: str) -> bool:
 
 
 def _assign_authors(before: str, e: dict):
-    role = re.search(r"(편저|공편|엮음|옮김|번역|감독|연출|편|eds?\.|Eds?\.|ed\.|Translated by)\s*$", before)
+    # 편자 표시는 호출부가 끝 마침표를 떼고 넘기므로('… M. O. Eds') 마침표를 선택으로 본다.
+    # '(Eds.)' 괄호형도 같다. 이걸 못 잡아 'Martin, & Eds, M. O.'처럼 편자 표시가 저자 이름으로
+    # 갈라졌다(2026-12-02, 한국문헌정보학회지 60(4) 편집 경과)
+    role = re.search(r"(편저|공편|엮음|옮김|번역|감독|연출|편|\(\s*[Ee]ds?\.?\s*\)|\b[Ee]ds?\b\.?|Translated by)\s*$",
+                     before)
     if role:
         e["author_note"] = role.group(1)
         before = before[: role.start()].strip().rstrip(".,")
@@ -306,7 +324,17 @@ def _assign_authors(before: str, e: dict):
         e["notes"].append("저자명 확인 필요")
 
 
+_ORG_AUTHOR_RE = re.compile(
+    r"\b(?:Association|Federation|Institut\w*|Organi[sz]ation|Council|Society|Committee|Department|"
+    r"Ministry|University|Cent(?:er|re)|Agency|Foundation|Librar(?:y|ies)|Commission|Office|Bureau)\b")
+
+
 def _split_authors(s: str, lang: str) -> list[str]:
+    if lang == "west" and _ORG_AUTHOR_RE.search(s) and not re.search(r",\s*[A-Z]\.", s):
+        # 기관 저자 이름 속 'and'는 저자 구분이 아니다 — 'Association of College and Research
+        # Libraries'가 두 저자로 갈려 본문 (ACRL, 2016)과 짝을 못 지었다(2026-12-02 실측).
+        # 기관끼리는 '&'로만 나눈다('IFLA & UNESCO')
+        return [p.strip() for p in re.split(r"\s*&\s*|;\s*", s) if p.strip()]
     s = re.sub(r"\s+and\s+", ",", s)
     s = s.replace("&", ",").replace("·", ",").replace("․", ",").replace("‧", ",")
     s = re.sub(r"\s+(와|과)\s+", ",", s)
@@ -523,7 +551,7 @@ def _fill_fields(e: dict):
 
     elif t == "law":
         e["title"] = re.split(r"[\.,]", e["raw"])[0].strip() if "Pub. L." in e["raw"] else e["raw"].split(".")[0].strip()
-        m = re.search(r"(법률\s*제?\s*\d+호|Pub\.\s*L\.\s*No\.\s*[\d\-]+|Chapter\s+[A-Z0-9\-\.]+)", e["raw"])
+        m = re.search(r"(법률\s*제?\s*\d+호|Pub\.\s*L\.\s*No\.\s*[\d\-]+|Act\s+No\.\s*\d+|Chapter\s+[A-Z0-9\-\.]+)", e["raw"])
         if m:
             e["report_no"] = m.group(1)
 

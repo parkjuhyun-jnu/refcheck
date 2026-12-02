@@ -81,7 +81,7 @@ app = FastAPI(title="참고문헌 검증 서비스",
 # 화면(index.html)과 프로그램의 버전이 어긋난 채 배포되면 새 기능이 조용히 무시된다.
 # 두 파일에 같은 값을 두고 /api/status에서 대조해 관리자 화면에 경고를 띄운다.
 # 기능을 추가·변경할 때 main.py와 index.html의 APP_VERSION을 함께 올릴 것.
-APP_VERSION = "2026.11.17-01"
+APP_VERSION = "2026.12.02-01"
 
 APP_DIR = Path(__file__).parent
 JOBS: dict[str, dict] = {}
@@ -660,11 +660,13 @@ def _tip_applies(tip: dict, item: dict) -> bool:
     DOI 표기를 직접 검사해 걸러 낸다.
     """
     text = f"{tip.get('rule', '')} {tip.get('label', '')} {tip.get('topic', '')}"
-    if item.get("type") == "law" and "법령" in text and item.get("group") != GROUP_LABEL_CONV:
-        # '연도 없이 법령명. 법률 제N호.'는 한국 법령 제안이다 — 미국 연방법률(Pub. L. No.)에
-        # 붙어 연도를 지우라고 안내하던 문제(2026-11-16 신고)
-        ent = {**(item.get("entry") or {}), "type": "law", "raw": item.get("raw", "")}
-        if formatter.is_foreign_law(ent):
+    if item.get("type") == "law" and "법령" in text:
+        # 법령 제안('연도 없이 법령명. 공포번호.')은 외국 법률에도 붙인다 — 한국문헌정보학회
+        # 편집위원회가 미국 법률의 '(2002)'와 쉼표를 고치라고 하였다(2026-11-22). 다만 원고가 이미
+        # 그 꼴이면('Every Student Succeeds Act. Pub. L. No. 114-95.') 붙이지 않는다.
+        raw = re.sub(r"\s+", " ", item.get("raw", "") or "")
+        if not re.search(r"\(\s*(?:18|19|20)\d{2}", raw) and re.search(
+                r"[^\s.,]\.\s+(?:법률|대통령령|교육부령|총리령|[가-힣]+\s*조례|Pub\.\s*L\.|Act\s+No\.|Chapter\s)", raw):
             return False
     if "doi.org" in text.lower():
         f = item.get("formatted") or ""
@@ -1447,7 +1449,8 @@ def _summary_from(items: list[dict], crosscheck: dict | None) -> dict:
         "tips": sum(len(it.get("tips") or []) for it in items),
         "crosscheck_issues": (len(crosscheck["cited_not_listed"]) +
                               len(crosscheck["listed_not_cited"]) +
-                              len(crosscheck.get("conversion_missing") or [])) if crosscheck else 0,
+                              len(crosscheck.get("conversion_missing") or []) +
+                              len(crosscheck.get("law_cite_form") or [])) if crosscheck else 0,
     }
 
 

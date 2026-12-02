@@ -145,6 +145,19 @@ def authors_from_en_raw(raw: str) -> list[str]:
     return out
 
 
+_EDITOR_MARK_RE = re.compile(r"^\(?\s*(eds?)\s*\.?\s*\)?\s*\.?$", re.I)
+
+
+def editor_mark(note: str) -> str:
+    """서양 편자 표시를 공통기준 꼴로 — 'Eds.'·'(Ed.)' → 'eds.'·'ed.'(소문자, 괄호 없음).
+
+    공통기준 예시 'Hillman, D. I. & Westbrooks, E. L. ed. (2004).'. 한국문헌정보학회 편집위원회도
+    'Eds.'·'Ed.'를 소문자로 고치라고 메모하였다(60(4) 게재 논문, 2026-11-22). 단수·복수는 원고대로 둔다.
+    """
+    m = _EDITOR_MARK_RE.match((note or "").strip())
+    return f"{m.group(1).lower()}." if m else note
+
+
 def format_authors(entry: dict) -> str:
     authors = [a for a in entry.get("authors", []) if a and a.strip()]
     note = entry.get("author_note", "").strip()
@@ -168,6 +181,7 @@ def format_authors(entry: dict) -> str:
             s = f"{formatted[0]} & {formatted[1]}"
         else:
             s = ", ".join(formatted[:-1]) + ", & " + formatted[-1]
+        note = editor_mark(note)
         if note:
             s += f" {note}" if note.endswith(".") else f" {note}."
         return s
@@ -335,8 +349,9 @@ _SUBTITLE_COMMON = {
 def is_foreign_law(e: dict) -> bool:
     """한국 법령('법률 제N호')이나 그 영문 변환('Act No. N')이 아닌 외국 법률인가.
 
-    미국 연방법률 'Pub. L. No. 114-95 (2015)'처럼 연도를 적는 관행이 따로 있어
-    한국 법령 규칙('연도 없이 법령명. 법률 제N호.')을 얹으면 안 된다.
+    외국 법률도 '법령명. 공포번호.'로 쓴다(공통기준 예시, 한국문헌정보학회 편집위원회 2026-11-22).
+    다만 'No Child Left Behind Act of 2001, Pub. L. No. 107-110 (2002).'처럼 법령명 뒤에 쉼표로
+    번호를 잇고 연도를 다는 미국식 원고가 있어, 법령명을 쉼표 앞에서 끊어야 하는지 가릴 때 쓴다.
     """
     if e.get("type") != "law" or e.get("lang") != "west" or e.get("is_en_conversion"):
         return False
@@ -520,17 +535,24 @@ def format_entry(e: dict, org: str = "") -> str:
             parts.append(seg + ".")
 
     elif t == "law":
-        if is_foreign_law(e):
-            # 외국 법률은 그 나라 인용 관행대로 연도를 둔다 — APA 7판 'Every Student Succeeds Act,
-            # Pub. L. No. 114-95 (2015).' 연도를 지우면 본문 (Every Student Succeeds Act, 2015)와
-            # 짝이 끊긴다(2026-11-16 신고). '연도 없이 법령명. 번호.'는 한국 법령의 기준이다.
-            s = re.sub(r"\s+", " ", (e.get("raw") or "")).strip()
-            if s:
-                return s if s.endswith(".") else s + "."
+        # 공통기준 7)기타참고문헌 (1) '법령명. 공포번호' — 외국 법률도 같은 꼴이다(기준 예시
+        # 'The Archives and Public Records Management Act. Chapter A-26.11.'). 한국문헌정보학회
+        # 편집위원회도 'No Child Left Behind Act of 2001, Pub. L. No. 107-110 (2002).'를
+        # 'No Child Left Behind Act of 2001. Pub. L. No. 107-110.'로 고쳤다(60(4), 2026-11-22).
+        # 2026-11-17에 외국 법률은 원문대로 연도를 남기게 했던 것을 되돌린다.
         # 번호가 비면 '법령명..'이 된다 — 번호가 있을 때만 이어 붙인다
-        num = (e.get("report_no") or "").strip()
+        num = (e.get("report_no") or "").strip().rstrip(".")
         base = title.rstrip(".")
-        return f"{base}. {num}." if num else f"{base}."
+        if is_foreign_law(e):
+            # 'No Child Left Behind Act of 2001, Pub. L. No. …'의 쉼표 앞만 법령명이다
+            base = re.split(r",\s*(?=Pub\.\s*L\.)", base)[0].strip()
+        s = f"{base}. {num}." if num else f"{base}."
+        if e.get("url") and lang != "ko":
+            # 외국 법률은 원고가 적은 원문 주소를 남긴다 — 60(4) 게재본의 'Every Student Succeeds Act.
+            # Pub. L. No. 114-95. Available: https://www.govinfo.gov/…'. 한국 법령은 기준 예시와 게재본
+            # ('도서관법. 법률 제21588호.')대로 주소 없이 쓴다(종전과 같음).
+            s += " Available: " + e["url"]
+        return s
 
     elif t == "standard":
         who = authors or title
