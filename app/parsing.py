@@ -201,7 +201,12 @@ def _pdf_pages(data: bytes) -> list[str]:
     try:
         import fitz  # PyMuPDF
         with fitz.open(stream=data, filetype="pdf") as doc:
-            pages = [(p.get_text() or "") for p in doc]
+            pages = []
+            for p in doc:
+                t = p.get_text() or ""
+                if _hangul_spaces_lost(t):
+                    t = _pdf_page_spaced(p) or t
+                pages.append(t)
         if len(re.sub(r"\s", "", "".join(pages))) >= 30:
             return pages
     except Exception:
@@ -223,6 +228,55 @@ def _pdf_pages(data: bytes) -> list[str]:
     return out
 
 
+def _hangul_spaces_lost(text: str) -> bool:
+    """한글 사이 띄어쓰기가 거의 없는 쪽인가.
+
+    한국문헌정보학회지 조판 PDF(편집 교정본, 발행본)는 한글 낱말 사이에 공백 글자를 넣지 않고
+    글자 위치만 띄워 둔다. 그래서 추출하면 '공공도서관이용자의도서관불안에관한연구'처럼 붙고,
+    본문 대조가 '유도하는데유용한박현영(2006)'을 저자명으로 읽었다(2026-12-02 실측). 보통 한국어
+    글은 음절 서넛마다 띄어 쓰므로 한글 1,000자에 공백이 80개도 안 되면 잃은 것으로 본다.
+    """
+    n_hangul = len(re.findall(r"[가-힣]", text))
+    if n_hangul < 50:
+        return False
+    n_space = len(re.findall(r"(?<=[가-힣]) (?=[가-힣])", text))
+    return n_space / n_hangul < 0.08
+
+
+def _is_hangul(ch: str) -> bool:
+    return "가" <= ch <= "힣"
+
+
+def _pdf_page_spaced(page) -> str:
+    """글자 상자 사이 간격으로 띄어쓰기를 되살려 쪽 텍스트를 만든다(PyMuPDF rawdict).
+
+    앞 글자 오른쪽 끝과 다음 글자 왼쪽 끝 사이가 글자 크기의 0.15배를 넘으면 공백을 넣는다.
+    블록과 줄 순서는 get_text()와 같아 2단 조판의 읽는 순서가 바뀌지 않는다.
+    """
+    try:
+        raw = page.get_text("rawdict")
+    except Exception:
+        return ""
+    lines = []
+    for b in raw.get("blocks", []):
+        for ln in b.get("lines", []):
+            s, prev = "", None
+            for sp in ln.get("spans", []):
+                size = sp.get("size") or 10
+                for c in sp.get("chars", []):
+                    ch = c.get("c", "")
+                    # 한글이 낀 자리에서만 띄운다 — 양쪽 정렬로 벌어진 로마자 글자 사이까지 띄우면
+                    # 'Journal of the'가 'Journ al of t he'로 깨졌다(로마자 낱말 사이에는 공백 글자가 있다)
+                    if prev is not None and ch != " " and s and not s.endswith(" ") \
+                            and (_is_hangul(ch) or _is_hangul(s[-1])) \
+                            and c["bbox"][0] - prev[2] > 0.15 * size:
+                        s += " "
+                    s += ch
+                    prev = c["bbox"]
+            lines.append(s)
+    return "\n".join(lines) + "\n"
+
+
 _PAGE_NUM_RE = re.compile(r"^[\-–—\s]*\d{1,4}[\-–—\s]*$")
 
 
@@ -239,7 +293,9 @@ def _strip_running_heads(pages: list[str]) -> list[str]:
     for p in pages:
         lines = [ln.strip() for ln in p.splitlines() if ln.strip()]
         edge += lines[:2] + lines[-2:]
-    norm = lambda s: re.sub(r"\d+", "#", s)
+    # 공백도 뺀다 — 띄어쓰기를 되살린 쪽과 아닌 쪽의 머리글('한국문헌정보학회지 제60권 제4호 2026' /
+    # '한국문헌정보학회지제60권제4호2026')이 같은 줄로 세어지게(2026-12-02 실측)
+    norm = lambda s: re.sub(r"\d+", "#", re.sub(r"\s+", "", s))
     freq: dict[str, int] = {}
     for ln in edge:
         freq[norm(ln)] = freq.get(norm(ln), 0) + 1

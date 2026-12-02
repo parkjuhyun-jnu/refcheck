@@ -749,7 +749,7 @@ code{background:var(--accent-soft);padding:1px 6px;border-radius:5px;font-size:1
 // main.py의 APP_VERSION과 반드시 같아야 한다. 서버에 index.html이 덜 복사됐는지
 // 알아내려고 일부러 손으로 박아 두는 값이라 자동 주입하지 않는다.
 // (test_server.py가 두 값이 어긋나면 실패시킨다)
-const UI_VERSION='2026.12.02-02';
+const UI_VERSION='2026.12.02-03';
 const $=id=>document.getElementById(id);
 let pickedFiles=[], styles=[], currentJob=null, pollTimer=null, etaTimer=null, pollFails=0, poll404=0;
 
@@ -1848,7 +1848,14 @@ function fileBodyHtml(job,idx,viewHid){
           h+=`<div class="issue" style="color:var(--amber)">· ${esc(c.name)}(${esc(c.year)}) — “…${esc(c.snippet)}…”</div>`;
         h+='</div>';
       }
-      if(!cc.cited_not_listed.length&&!cc.listed_not_cited.length&&!(cc.conversion_missing||[]).length&&!(cc.law_cite_form||[]).length)
+      // 본문 인용의 꼴 — 공통기준 Ⅰ(와/과, 같은 저자 연대순과 세미콜론, 여러 저자 배열순). 한국문헌정보학회 편집위원회 메모(2026-12-02)
+      if((cc.cite_form||[]).length){
+        h+='<div style="margin-top:6px"><b style="color:var(--amber)">본문 인용 꼴을 고칠 곳</b> <span class="hint">(공통기준 Ⅰ 본문 인용)</span>';
+        for(const c of cc.cite_form)
+          h+=`<div class="issue" style="color:var(--amber)">· “…${esc(c.snippet)}…” — ${esc(c.note)}</div>`;
+        h+='</div>';
+      }
+      if(!cc.cited_not_listed.length&&!cc.listed_not_cited.length&&!(cc.conversion_missing||[]).length&&!(cc.law_cite_form||[]).length&&!(cc.cite_form||[]).length)
         h+='<div class="chip ok" style="display:inline-block">이상 없음 — 본문 인용과 목록이 일치합니다</div>';
     }
 

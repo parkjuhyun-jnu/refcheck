@@ -402,8 +402,13 @@ def build_result_docx(result: dict) -> bytes:
             p.add_run("법령을 연도로 인용한 곳 (공포번호로 고칠 것)").bold = True
             for c in cc["law_cite_form"]:
                 doc.add_paragraph(f"· {c['name']}({c['year']}) — “…{c['snippet']}…” ({c['note']})").runs[0].font.size = Pt(9)
+        if cc.get("cite_form"):
+            p = doc.add_paragraph()
+            p.add_run("본문 인용 꼴을 고칠 곳 (공통기준 Ⅰ 본문 인용)").bold = True
+            for c in cc["cite_form"]:
+                doc.add_paragraph(f"· “…{c['snippet']}…” — {c['note']}").runs[0].font.size = Pt(9)
         if not cc.get("cited_not_listed") and not cc.get("listed_not_cited") and not cc.get("conversion_missing") \
-                and not cc.get("law_cite_form"):
+                and not cc.get("law_cite_form") and not cc.get("cite_form"):
             doc.add_paragraph("이상 없음 — 본문 인용과 참고문헌 목록이 서로 일치합니다.")
 
     # ── 건전성 리포트

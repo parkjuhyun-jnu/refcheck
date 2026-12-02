@@ -9,7 +9,9 @@ import re
 _YEAR = r"(?:1[89]\d{2}|20\d{2})[a-z]?|n\.d\.|발행년불명|발행년\s*미상|연도\s*미상"   # (n.d.)·(발행년불명)도 인용이다
 
 # 괄호 인용: (홍길동, 2020), (홍길동 외, 2020; 김철수, 2021), (Smith et al., 2020, 15-17)
-_PAREN_RE = re.compile(r"\(([^()]{2,120}?(?:1[89]\d{2}|20\d{2}|n\.d\.|발행년불명|발행년\s*미상|연도\s*미상)[^()]{0,40})\)")
+# 안쪽 길이는 600자까지 — 120자로 묶었을 때 열 건 넘게 이어진 복합 인용 '(김보일, 2021; … Jiao et al.,
+# 1996; …)'이 통째로 빠져 그 안의 문헌이 '인용 없음'으로 나왔다(2026-12-02 실측).
+_PAREN_RE = re.compile(r"\(([^()]{2,600}?(?:1[89]\d{2}|20\d{2}|n\.d\.|발행년불명|발행년\s*미상|연도\s*미상)[^()]{0,40})\)")
 
 # 서술 인용: 홍길동(2020), 홍길동 외(2020), Smith(2020), Smith et al.(2020), Golder와 Huberman(2006)
 # 연도 뒤는 닫는 괄호·쉼표·콜론이어야 한다 — '(2025년 기준)' 같은 본문 괄호가
@@ -68,13 +70,28 @@ def _norm_name(s: str) -> str:
     return re.sub(r"[\s·ㆍ・\-]+", "", s).lower()
 
 
+def _join_ko_break(s: str) -> str:
+    """인용 괄호 안에서 줄 끝에 접힌 한글 이름 '송경⏎진'을 잇는다(괄호 안 한글은 이름뿐이다)."""
+    return re.sub(r"(?<=[가-힣])[ \t]*\n\s*(?=[가-힣])", "", s or "")
+
+
+def _narr_ko_name(body: str, m) -> str:
+    """서술 인용의 국내 저자명 — PDF 줄 끝에서 성 한 글자만 앞줄에 남은 '곽⏎동철 외(2009)'는 '곽동철'로."""
+    name = m.group(1)
+    pm = re.search(r"(?:^|[^가-힣])([가-힣])[ \t]*\n\s*$", body[max(0, m.start() - 4): m.start()])
+    if pm and len(name) <= 3:
+        return pm.group(1) + name
+    return name
+
+
 def extract_citations(body_text: str) -> list[dict]:
     """본문에서 (이름, 연도) 인용 후보 추출. 법령 인용은 연도 '' + law=True."""
     found: dict[tuple, dict] = {}
 
     def add(name: str, year: str, snippet: str, law: bool = False, co: bool = False,
             law_year: str = ""):
-        name = name.strip().rstrip(",")
+        # 표 칸이나 줄 끝에서 접힌 이름 'Van\nKampen'은 한 칸 띄운 이름으로
+        name = re.sub(r"\s+", " ", name).strip().rstrip(",")
         if not name or name in _STOPWORDS_KO or name in _STOPWORDS_WEST:
             return
         if law_year:
@@ -107,7 +124,10 @@ def extract_citations(body_text: str) -> list[dict]:
             continue
         prev_first = ""
         for seg in inner.split(";"):
-            seg = seg.strip()
+            # PDF 줄 끝에서 접힌 한글 이름 '남⏎영준 외' — 한 낱말로 잇는다
+            seg = re.sub(r"(?<=[가-힣])[ \t]*\n\s*(?=[가-힣])", "", seg)
+            # 그 밖의 줄바꿈은 한 칸으로 — '(Salton &\nMcGill, 1983)'의 '&' 뒤를 못 지워 인용을 놓쳤다
+            seg = re.sub(r"\s+", " ", seg).strip()
             if prev_first and re.fullmatch(r"(?:" + _YEAR + r")(?:\s*,\s*(?:" + _YEAR + r"))*", seg):
                 # '(OECD, 2013; 2019)' — 이름을 줄인 같은 저자의 다른 해(2026-12-02 실측)
                 for year in re.findall(_YEAR, seg):
@@ -150,7 +170,7 @@ def extract_citations(body_text: str) -> list[dict]:
 
     # 서술 인용
     for m in _NARR_KO.finditer(body_text):
-        add(m.group(1), m.group(3), m.group(0))
+        add(_narr_ko_name(body_text, m), m.group(3), m.group(0))
     for m in _NARR_CJK.finditer(body_text):
         add(m.group(1), m.group(2), m.group(0))
     for m in _NARR_WEST.finditer(body_text):
@@ -165,6 +185,204 @@ def extract_citations(body_text: str) -> list[dict]:
             add(name, "", m.group(0), law=True)
 
     return list(found.values())
+
+
+# ---------------------------------------------------------------- 본문 인용의 꼴
+#
+# 공통기준 Ⅰ(본문 인용)과 한국문헌정보학회지 60(4) 편집위원회 메모(2026-12-02 반영):
+#   3) 2인 공저의 서술 인용은 첫 저자 뒤에 '와/과' — 'IFLA & UNESCO(2022)' → 'IFLA와 UNESCO(2022)'
+#   7) 같은 저자의 복합 인용은 연대순, 세미콜론 — '(Jiao & Onwuegbuzie, 1997, 1999b)' → '1997; 1999b'
+#   9) 여러 저자의 복합 인용은 참고문헌 배열순(국내 가나다 → 서양 알파벳), 세미콜론
+# 저자 표기: 2인은 모두, 3인 이상은 '외/et al.' — 목록이 공저인데 본문이 한 사람만 적은 '박현영(2006)'과
+# 공저자 철자가 다른 '(Fornell & Laker, 1981)'은 목록과 어긋난 인용이다.
+
+_ETAL_RE = re.compile(r"\s*(?:외|et\s+al\.?|등)\s*$")
+_ORG_HINT = re.compile(r"\b(?:of|for|the|on|in|Association|Institute|Institution|Federation|Council|"
+                       r"Organization|Organisation|Department|Ministry|Library|Libraries|Society|Center|Centre|"
+                       r"University|Agency|Office|Board|Commission|Foundation)\b")
+
+
+def _split_cited_names(name_part: str) -> tuple[list[str], bool]:
+    """'Fornell & Laker' → (['Fornell', 'Laker'], False), '김영석 외' → (['김영석'], True)."""
+    s = re.sub(r"(?<=[가-힣])\s+(?=[가-힣])", "", name_part) if re.search(r"[가-힣]", name_part) else name_part
+    s = re.sub(r"\s+", " ", re.sub(r"\s*\[[^\]]{1,15}\]", "", s)).strip().rstrip(",").strip()
+    etal = bool(_ETAL_RE.search(s))
+    s = _ETAL_RE.sub("", s).strip().rstrip(",")
+    if re.search(r"[가-힣]", s):
+        parts = re.split(r"\s*,\s*|\s*·\s*|(?<=[가-힣])(?:와|과)\s+", s)
+    elif _ORG_HINT.search(s):
+        parts = re.split(r"\s*&\s*|\s*;\s*", s)          # 기관 이름 속 and, 쉼표는 가르지 않는다
+    else:
+        parts = re.split(r"\s*,\s*&?\s*|\s*&\s*|\s+and\s+|\s*(?:와|과)\s+", s)
+    return [p.strip() for p in parts if p.strip()], etal
+
+
+def _cite_sort_key(name: str) -> tuple[int, str]:
+    """참고문헌 배열순 비교용 — 국내(한글) → 서양(로마자) → 동양(한자, 가나), 그 안에서 가나다(알파벳)순."""
+    grp = 0 if re.match(r"[가-힣]", name) else 2 if re.match(r"[一-鿿぀-ヿ]", name) else 1
+    return grp, re.sub(r"[^0-9a-z가-힣一-鿿぀-ヿ]", "", name.lower())
+
+
+def citation_forms(body_text: str) -> tuple[list[dict], list[dict]]:
+    """본문 인용 하나하나의 저자 표기와 꼴 문제.
+
+    반환 (forms, issues). forms = [{names, etal, year, snippet}] — 목록과 저자 수, 공저자를 대조하는 데 쓴다.
+    issues = [{kind, snippet, note}] — 세미콜론, 배열순, 서술 인용의 '와/과'.
+    """
+    forms: list[dict] = []
+    issues: list[dict] = []
+    seen_issue: set[tuple[str, str]] = set()
+
+    def issue(kind: str, snippet: str, note: str):
+        k = (kind, snippet)
+        if k not in seen_issue:
+            seen_issue.add(k)
+            issues.append({"kind": kind, "snippet": re.sub(r"\s+", " ", _join_ko_break(snippet)).strip()[:160],
+                           "note": note})
+
+    for m in _PAREN_RE.finditer(body_text):
+        inner = m.group(1)
+        if re.search(r"https?://|표\s*\d|그림\s*\d|Figure|Table|법률\s*제|Pub\.\s*L", inner):
+            continue
+        groups: list[dict] = []   # 같은 저자의 연도 이음('; 1999b')을 앞 저자에 묶은 인용 단위
+        order_ok = True           # 인용이 아닌 조각이 끼면 순서 판정은 하지 않는다
+        for seg in inner.split(";"):
+            seg_s = re.sub(r"\s+", " ", _join_ko_break(seg)).strip()
+            ym = re.search(_YEAR, seg_s)
+            if not ym:
+                order_ok = False
+                continue
+            if groups and re.fullmatch(r"(?:" + _YEAR + r")(?:\s*,\s*(?:" + _YEAR + r"))*(?:\s*,\s*\d[\d\-–]*)?", seg_s):
+                groups[-1]["text"] += "; " + seg_s
+                groups[-1]["years"] += re.findall(_YEAR, seg_s)
+                continue
+            if re.match(r"[A-Z0-9]|[가-힣](?<!년)", seg_s[ym.end():ym.end() + 1]):
+                order_ok = False
+                continue
+            names, etal = _split_cited_names(seg_s[: ym.start()])
+            if not names or not re.fullmatch(_KO_NAME + r"|" + _WEST_NAME + r"|" + _CJK_NAME, names[0]):
+                order_ok = False
+                continue
+            years = re.findall(_YEAR, seg_s)
+            if re.search(r"(?:" + _YEAR + r")\s*,\s*(?:" + _YEAR + r")", seg_s):
+                fixed_seg = re.sub(r"((?:" + _YEAR + r"))\s*,\s*(?=(?:" + _YEAR + r"))", r"\1; ", seg_s)
+                issue("same_author_years", seg_s,
+                      f"같은 저자의 여러 문헌은 연대순으로 놓고 세미콜론(;)으로 구분 — {fixed_seg}")
+            groups.append({"names": names, "etal": etal, "years": years, "text": seg_s})
+            for y in years:
+                forms.append({"names": names, "etal": etal, "year": _norm_year(y), "snippet": m.group(0)})
+        if order_ok and len(groups) >= 2:
+            keys = [_cite_sort_key(g["names"][0]) for g in groups]
+            if any(a > b for a, b in zip(keys, keys[1:])):
+                fixed = sorted(groups, key=lambda g: _cite_sort_key(g["names"][0]))
+                issue("multi_author_order", m.group(0),
+                      "여러 저자의 복합 인용은 참고문헌 배열순(국내 가나다, 서양 알파벳)으로 — "
+                      + "(" + "; ".join(g["text"] for g in fixed) + ")")
+        for g in groups:
+            ys = [_norm_year(y) for y in g["years"]]
+            if len(ys) >= 2 and ys != sorted(ys):
+                issue("same_author_years", g["text"],
+                      "같은 저자의 여러 문헌은 연대순(오래된 해 먼저)으로 — 예: (이제환, 2005; 2007)")
+
+    # 서술 인용 — 국내 저자
+    for m in re.finditer(r"(?<![가-힣])(" + _KO_NAME + r")\s*(?:와|과|,)\s*(" + _KO_NAME + r")(\s*외)?\s*\(\s*("
+                         + _YEAR + r")(?=\s*[\),:;])", body_text):
+        if m.group(1) in _STOPWORDS_KO or re.fullmatch(r"[가-힣]+다", m.group(1)):
+            continue
+        a = re.sub(r"(와|과)$", "", m.group(1))
+        forms.append({"names": [a, m.group(2)], "etal": bool(m.group(3)), "year": _norm_year(m.group(4)),
+                      "snippet": m.group(0)})
+    for m in _NARR_KO.finditer(body_text):
+        before = body_text[max(0, m.start() - 12): m.start()]
+        if re.search(r"[가-힣]$", before) or re.search(r"[가-힣A-Za-z]\s*(?:와|과|,)\s*$", before):
+            continue       # 낱말 중간이거나 '박현영과 남태우(2006)'의 뒷사람
+        forms.append({"names": [_narr_ko_name(body_text, m)], "etal": bool(m.group(2)),
+                      "year": _norm_year(m.group(3)), "snippet": body_text[max(0, m.start() - 15): m.end() + 1]})
+    # 서술 인용 — 서양 저자(괄호 인용은 위에서 셌으므로 괄호 밖만)
+    body_wo = _PAREN_RE.sub(lambda x: " " * len(x.group(0)), body_text)
+    for m in re.finditer(r"(?<![A-Za-z])([A-Z][A-Za-z\-']+(?:\s+[A-Z][A-Za-z\-']+){0,3})\s*(&|and|와|과)\s*"
+                         r"([A-Z][A-Za-z\-']+)\s*\(\s*(" + _YEAR + r")(?=\s*[\),:;])", body_wo):
+        forms.append({"names": [m.group(1), m.group(3)], "etal": False, "year": _norm_year(m.group(4)),
+                      "snippet": m.group(0)})
+        if m.group(2) in ("&", "and") and re.search(r"[가-힣]", body_wo[m.end(): m.end() + 40]):
+            issue("narrative_and", m.group(0),
+                  f"2인 공저의 서술 인용은 첫 저자 뒤에 '와' 또는 '과' — 예: {m.group(1)}와 {m.group(3)}({m.group(4)})")
+    for m in re.finditer(r"(?<![A-Za-z&]\s)(?<![A-Za-z])([A-Z][A-Za-z\-']{2,})(\s+et\s+al\.?)?\s*\(\s*(" + _YEAR
+                         + r")(?=\s*[\),:;])", body_wo):
+        before = body_wo[max(0, m.start() - 8): m.start()]
+        if re.search(r"(?:&|and|와|과)\s*$|[A-Za-z]\s+$", before):
+            continue
+        if m.group(1) in _STOPWORDS_WEST:
+            continue
+        forms.append({"names": [m.group(1)], "etal": bool(m.group(2)), "year": _norm_year(m.group(3)),
+                      "snippet": m.group(0)})
+    return forms, issues
+
+
+def _entry_surnames(e: dict) -> list[str]:
+    """목록 항목 저자의 대조용 이름 — 서양은 성(소문자), 국내는 이름 전체."""
+    out = []
+    for a in e.get("authors") or []:
+        a = re.sub(r"\([^)]*\)", "", a or "").strip()
+        if not a:
+            continue
+        if e.get("lang") == "west" or not re.search(r"[가-힣一-鿿]", a):
+            out.append(_norm_name(a.split(",")[0]))
+        else:
+            out.append(_norm_name(re.sub(r"\s*(외|편|공편|옮김|번역)\s*$", "", a)))
+    return out
+
+
+def _raw_multi_author(e: dict) -> bool:
+    """원문의 저자 자리(첫 '(연도)' 앞)에 여러 사람이 적혔나 — 서양은 '&'나 'and', 국내는 쉼표."""
+    raw = e.get("raw") or ""
+    m = re.search(r"\(\s*(?:" + _YEAR + r")", raw)
+    head = raw[: m.start()] if m else raw[:80]
+    if re.search(r"[가-힣]", head[:6]):
+        return bool(re.search(r"[가-힣]\s*[,·]\s*[가-힣]", head))
+    return bool(re.search(r"\s(?:&|and)\s", head))
+
+
+def author_form_mismatches(forms: list[dict], entries: list[dict]) -> list[dict]:
+    """본문 인용의 저자 표기가 목록 항목과 어긋난 곳(첫 저자와 연도는 맞는데 공저자가 다름)."""
+    by_first: dict[tuple[str, str], list[int]] = {}
+    sur = [_entry_surnames(e) for e in entries]
+    for i, e in enumerate(entries):
+        if not sur[i] or e.get("type") in ("law", "standard") or _law_key(e):
+            continue
+        y = _year4(e) or _norm_year(e.get("year", ""))
+        by_first.setdefault((sur[i][0], y), []).append(i)
+    out, seen = [], set()
+    for f in forms:
+        names = f["names"]
+        if f["etal"] or not names or len(names) > 2:
+            continue
+        # 이름으로 보이는 것만 — '(CIDOC CRM Special Interest Group, 이하 CIDOC CRM SIG, 2024)'의 부기는 공저자가 아니다
+        if not all(re.fullmatch(_KO_NAME + r"|" + _WEST_NAME + r"|" + _CJK_NAME, n) for n in names):
+            continue
+        hits = by_first.get((_norm_name(names[0]), f["year"]))
+        if not hits:
+            continue
+        label = (" & " if re.match(r"[A-Za-z]", names[0]) else ", ").join(names)
+        note = ""
+        # 공저인지는 구조화 결과(저자 수)와 원문 머리('&'·'and'·쉼표) 둘 다로 본다 — 'Price, D. J. de Solla'나
+        # 'Tseng, S.-H.'를 구조화가 두 사람으로 가르면 단독 저작을 공저로 볼 수 있다(2026-12-02 실측)
+        if len(names) == 1 and all(len(sur[i]) >= 2 and _raw_multi_author(entries[i]) for i in hits):
+            n = min(len(sur[i]) for i in hits)
+            note = (f"목록의 같은 해 문헌은 {n}인 공저 — 단독 저작이 목록에 없음. 공저면 인용에 공저자를 함께 적고"
+                    "(2인은 모두, 3인 이상은 '외'나 'et al.'), 다른 문헌이면 목록에 추가")
+        elif len(names) == 2:
+            second = _norm_name(names[1])
+            if not any(second in sur[i][1:] for i in hits):
+                listed = "; ".join(", ".join((entries[i].get("authors") or [])[:3]) for i in hits)[:80]
+                note = f"공저자가 목록과 다름(본문 {names[1]} / 목록 {listed}) — 철자 확인"
+        if not note or (label, f["year"]) in seen:
+            continue
+        seen.add((label, f["year"]))
+        out.append({"name": label, "year": f["year"], "snippet": re.sub(r"\s+", " ", f["snippet"]).strip()[:90],
+                    "name_only_match": False, "note": note,
+                    "candidates": [(entries[i].get("raw") or "")[:60] for i in hits[:3]]})
+    return out
 
 
 def _year4(e: dict) -> str:
@@ -450,11 +668,17 @@ def cross_check(body_text: str, entries: list[dict]) -> dict:
             cands.sort(key=lambda x: 0 if _script(x["raw"]) == sc else 1)
             c["candidates"] = [x["raw"][:60] for x in cands[:3]]
 
+    # 첫 저자와 연도로는 짝이 맞았지만 저자 표기가 목록과 어긋난 인용 — '박현영(2006)' ↔ 목록엔
+    # '박현영, 남태우 (2006)'만, '(Fornell & Laker, 1981)' ↔ 'Fornell, C. & Larcker, D. F.'
+    forms, cite_form = citation_forms(body_text)
+    cited_not_listed += author_form_mismatches(forms, entries)
+
     return {
         "citations_found": len(citations),
         "cited_not_listed": cited_not_listed,
         "listed_not_cited": listed_not_cited,
         "law_cite_form": law_cite_form,
+        "cite_form": cite_form,
     }
 
 

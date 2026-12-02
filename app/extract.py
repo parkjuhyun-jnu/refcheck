@@ -50,9 +50,10 @@ def find_reference_section(full_text: str) -> tuple[str, str]:
 _EN_CONV_HEAD_RE = re.compile(
     r"^[ \t]*(?:"
     #   국문 표제(장식 선택적): 국한문/국문/한글 (참고)문헌(의) 영문/영어 표기·변환·번역·목록
+    #   한국문헌정보학회지 조판본은 '• 국문 참고자료의 영어 표기'로 적는다(60(4), 2026-12-02)
     r"[•·▪▶◆■○●※◦∙⦁‣▸►▹◉□▫⁃*#=\-–—<\[【(（]*[ \t]*"
     r"(?:"
-    r"(?:국\s*[·ㆍ]?\s*한\s*문|한\s*문|국\s*문|한\s*글|한\s*국\s*어)[의\s]*(?:참\s*고\s*)?(?:문\s*헌)?[의\s]*"
+    r"(?:국\s*[·ㆍ]?\s*한\s*문|한\s*문|국\s*문|한\s*글|한\s*국\s*어)[의\s]*(?:참\s*고\s*)?(?:문\s*헌|자\s*료)?[의\s]*"
     r"(?:영\s*문|영\s*어)\s*(?:(?:표\s*기|변\s*환|번\s*역|화)(?:\s*목\s*록)?|목\s*록)"
     r"|(?:참\s*고\s*문\s*헌[의\s]*)?(?:영\s*문|영\s*어)\s*(?:표\s*기|변\s*환|번\s*역|화)(?:\s*목\s*록)?"
     r")"
@@ -167,6 +168,9 @@ def _looks_like_start(s: str) -> bool:
     # 서양 저자: Smith, J. / Smith & Jones / Smith et al. / Smith(2020)
     if re.match(r"^[A-Z][A-Za-z\-']+,\s", s):
         return True
+    # 라틴 확장 글자로 시작하는 성 'Świgoń, M. (2011)' — 앞 항목에 붙던 문제(2026-12-02)
+    if s[:1].isupper() and not re.match(r"[A-Z가-힣]", s) and re.match(r"^[^\W\d_][^\W\d_\-']*,\s", s):
+        return True
     if re.match(r"^[A-Z][A-Za-z\-']+\s+(?:&|and|et al)", s):
         return True
     # 기관 저자는 길다 — 'American Association of School Librarians (2012)'가 40자 제한에 걸려
@@ -207,6 +211,11 @@ def split_entries(section_text: str) -> list[str]:
         # (연도)가 60자 밖이라 접힌 줄로 붙었다(2026-12-02, 한국문헌정보학회지 60(4) 게재 논문)
         prev_open = bool(cur) and not re.search(r"[.。?!」』\]\)]\s*$", cur[-1]) \
             and not re.search(r"(?:https?://|\bdoi\.org/)\S+\s*$", cur[-1])
+        if cur and re.search(r"https?://\S+$", cur[-1]) and re.fullmatch(r"[\w\-./%?=&#~+]{2,}/?", s) \
+                and not re.match(r"https?://|10\.\d{4,9}/", s):
+            # 줄 끝에서 접힌 주소의 뒷부분 '…-the-histor' + 'y-and-evolution-…/' — 띄우지 않고 잇는다
+            cur[-1] += s
+            continue
         if cur and (_looks_like_continuation(raw_line)
                     or (prev_open and not _is_strong_start(s))):
             cur.append(s)

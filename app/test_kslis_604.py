@@ -197,4 +197,109 @@ ok(verify_kr._author_match("Lim, Jeong-Hoon", ["임정훈"]), "로마자 저자�
 ok(not verify_kr._author_match("Smith, J.", ["Brown, A."]), "로마자끼리 다르면 여전히 불일치")
 ok(not verify_kr._author_match("임정훈", ["김철수"]), "한글끼리 다르면 여전히 불일치")
 
+# ---- 같은 호의 박현지, 박주현 (2026). 청소년의 공공도서관불안척도 개발에 관한 연구. 60(4), 599-.
+#      편집위원회 교정본(조판 PDF)의 메모 13건 가운데 참고문헌과 본문 인용에 관한 것(2026-12-02 반영)
+print("[7] 박현지, 박주현 — 본문 인용 꼴(공통기준 Ⅰ)")
+P_REFS = [
+    "박현영, 남태우 (2006). 도서관불안척도의 개발에 관한 연구. 한국문헌정보학회지, 40(3), 99-120.",
+    "Fornell, C. & Larcker, D. F. (1981). Evaluating structural equation models with unobservable variables "
+    "and measurement error. Journal of Marketing Research, 18(1), 39-50.",
+    "IFLA (2008). Guidelines for Library Services for Young Adults (Rev. ed.).",
+    "IFLA & UNESCO (2022). IFLA-UNESCO Public Library Manifesto 2022. Available: https://www.ifla.org/public-library-manifesto/",
+    "Jan, S. U., Anwar, M. A., & Warraich, N. F. (2016). The relationship between emotional intelligence, library "
+    "anxiety, and academic achievement. Journal of Librarianship and Information Science, 52(1), 237-248.",
+    "Jiao, Q. G. & Onwuegbuzie, A. J. (1997). Antecedents of library anxiety. The Library Quarterly: Information, "
+    "Community, Policy, 67(4), 372-389.",
+    "Jiao, Q. G. & Onwuegbuzie, A. J. (1999b). Library Anxiety among international students. Paper presented at "
+    "the Annual Meeting of the Mid-South Education Research Association, Alabama, US.",
+]
+P_BODY_BEFORE = ("공공도서관은 모든 사람을 위한 공간이다. IFLA & UNESCO(2022)도 균등한 접근을 강조하였다. "
+                 "결과를 보인 연구(Jiao & Onwuegbuzie, 1997; Jan et al., 2016)도 있었다. 선행연구(Jiao & "
+                 "Onwuegbuzie, 1997, 1999b; IFLA, 2008)가 있다. 유용한 박현영(2006)의 보고서 형식을 참고하였다. "
+                 "판별타당도는 (Fornell & Laker, 1981)로 확인하였다. 척도는 (박현영, 남태우, 2006)을 따랐다.")
+P_BODY_AFTER = ("공공도서관은 모든 사람을 위한 공간이다. IFLA와 UNESCO(2022)도 균등한 접근을 강조하였다. "
+                "결과를 보인 연구(Jan et al., 2016; Jiao & Onwuegbuzie, 1997)도 있었다. 선행연구(IFLA, 2008; "
+                "Jiao & Onwuegbuzie, 1997; 1999b)가 있다. 유용한 박현영과 남태우(2006)의 보고서 형식을 참고하였다. "
+                "판별타당도는 (Fornell & Larcker, 1981)로 확인하였다. 척도는 (박현영, 남태우, 2006)을 따랐다.")
+pb = cc(P_BODY_BEFORE, P_REFS)
+kinds = {c["kind"] for c in pb["cite_form"]}
+ok(kinds == {"narrative_and", "multi_author_order", "same_author_years"}, f"인용 꼴 세 가지(실제 {kinds})")
+order = next(c for c in pb["cite_form"] if c["kind"] == "multi_author_order")
+ok("(Jan et al., 2016; Jiao & Onwuegbuzie, 1997)" in order["note"], "배열순으로 고친 꼴을 보여 줌")
+names = {c["name"] for c in pb["cited_not_listed"]}
+ok(names == {"박현영", "Fornell & Laker"}, f"단독 인용과 공저자 철자(실제 {names})")
+fl = next(c for c in pb["cited_not_listed"] if c["name"] == "Fornell & Laker")
+ok("Larcker" in fl["note"] and fl["candidates"], "공저자 철자 — 목록의 Larcker를 함께 보여 줌")
+pa = cc(P_BODY_AFTER, P_REFS)
+ok(not pa["cite_form"] and not pa["cited_not_listed"], f"게재본 꼴은 깨끗함({pa['cite_form']}, {pa['cited_not_listed']})")
+long_group = "(" + "; ".join(f"김{chr(0xAC00 + k)}영, 20{10 + k}" for k in range(14)) + "; Jan et al., 2016)"
+ok(len(crosscheck.extract_citations(long_group)) == 15, "열네 건 넘게 이어진 복합 인용도 셈(괄호 안 600자까지)")
+ok(crosscheck._split_cited_names("남\n영준 외")[0] == ["남영준"], "줄 끝에서 접힌 한글 이름을 잇는다")
+names = {x["name"] for x in crosscheck.extract_citations("그리고 곽\n동철 외(2009)은 보았다. (Salton &\nMcGill, 1983)가 쓰인다.")}
+ok(names == {"곽동철", "Salton"}, f"줄 끝에 성만 남은 서술 인용, '&' 뒤 줄바꿈(실제 {names})")
+
+print("[8] 박현지, 박주현 — 목록 형식")
+
+
+def fmt(raw, org="한국문헌정보학회"):
+    return formatter.format_entry(rules.structure_entry(raw), org)
+
+
+ok(fmt("서석봉 (2021). 고령자의 도서관불안요인과 재이용 의도에 관한 연구. 박사학위논문, 경기대학교 대학원 문헌정보학과.")
+   .endswith("박사학위논문, 경기대학교."), "학위수여기관은 대학 이름까지(공통기준 4)(1))")
+ok(formatter.thesis_institution("KDI국제정책대학원") == "KDI국제정책대학원", "독립 대학원은 그대로")
+ok(fmt("Jiao, Q. G. & Onwuegbuzie, A. J. (1996). Library anxiety: characteristics of 'at-risk' college students. "
+       "Library & Information Science Research. 18(2), 151-163.").endswith("Library & Information Science Research, 18(2), 151-163."),
+   "간행물명 뒤 마침표를 쉼표로")
+ok("The Library Quarterly: Information, Community, Policy, 67(4), 372-389." in fmt(P_REFS[5]), "쉼표 든 학술지명 유지")
+ok("important? Library Review" in fmt("Jiao, Q. G. & Onwuegbuzie, A. J. (1999a). Is library anxiety important? "
+                                     "Library Review, 48(6), 278-282."), "물음표 뒤 마침표 없음")
+ok("Paper presented at the Annual" in fmt(P_REFS[6]), "'Paper presented at'을 Title Case로 올리지 않음")
+ok(fmt("Onwuegbuzie, A. J., Jiao, Q. G., & Bostick, S. L. (2004). Library Anxiety: Theory, Research, and Applications. "
+       "Lanham, MD: Scarecrow Press.").startswith("Onwuegbuzie, A. J., Jiao, Q. G., & Bostick, S. L. (2004). Library Anxiety: Theory"),
+   "서명 속 Research로 학술지로 보지 않음 — 단행본 Title Case 유지")
+chap = ("Doris, K. A., Provata, P. A., & Vraimaki, E. (2017). Assessing library anxiety in undergraduate students using "
+        "the Greek Library Anxiety Scale (G-LAS). In: Kavoura, A., Sakas, D., Tomaras, P. (eds), Strategic Innovative "
+        "Marketing. Springer.")
+ok(fmt(chap) == chap, f"편집서의 장 — 제목을 두 번 찍지 않고 장 제목 대소문자 유지(실제 {fmt(chap)})")
+ok(fmt(P_REFS[3]) == P_REFS[3], f"'IFLA & UNESCO'를 두 기관으로, 제목 속 2022 유지(실제 {fmt(P_REFS[3])})")
+kim = ("Kim, Bo-il (2021). A study on library anxiety of public library users. Journal of the Korean Society for "
+       "Library and Information Science, 55(4), 23-43.")
+ok(fmt(kim) == kim, "60자 넘는 학술지명을 자르지 않음('Journ. Al of …' 방지)")
+web_ko = "책과사회연구소 (2024). 청소년이 가고 싶은 도서관: 청소년의 공공도서관 이용실태 및 수요 조사. 출처: https://see-art.org/research-insight/"
+ok(fmt(web_ko) == web_ko, "원고의 '출처:' 유지")
+lee = ("Lee, S. A. (2014). Beyond books, nooks, and dirty looks: the history and evolution of library services to teens "
+       "in the United States. The Journal of Research on Libraries and Young Adults. Available: https://www.yalsa.ala.org/jrlya/")
+ok(fmt(lee).endswith("Young Adults. Available: https://www.yalsa.ala.org/jrlya/"), "온라인 학술지 논문의 'Available:' 유지")
+ents = [rules.structure_entry(r) for r in P_REFS[4:7]]
+formatter.lower_common_title_words(ents)
+ok(ents[2]["title"] == "Library anxiety among international students", f"목록의 쓰임새로 일반어 소문자(실제 {ents[2]['title']})")
+greek = rules.structure_entry("Kim, A. (2020). Using the Greek Library Anxiety Scale (G-LAS) in library anxiety. "
+                              "Library Review, 1(2), 3-4.")
+formatter.lower_common_title_words([greek] + ents)
+ok("Greek Library Anxiety Scale (G-LAS)" in greek["title"], "괄호 약어가 붙은 고유명은 그대로")
+
+print("[9] 박현지, 박주현 — 조판 PDF 추출과 항목 분리")
+import parsing  # noqa: E402
+ok(parsing._hangul_spaces_lost("공공도서관이용자의도서관불안에관한연구" * 5), "한글 띄어쓰기를 잃은 쪽을 알아봄")
+ok(not parsing._hangul_spaces_lost("공공도서관 이용자의 도서관불안에 관한 연구 " * 5), "보통 쪽은 그대로")
+heads = parsing._strip_running_heads(
+    ["한국문헌정보학회지 제60권 제4호 2026\n가\n나\n다\n라\n마\n600"] * 2
+    + ["한국문헌정보학회지제60권제4호2026\n가\n나\n다\n라\n마\n602"] * 2)
+ok(all("학회지" not in p for p in heads), "띄어쓰기가 다른 머리글도 같은 머리글로 지움")
+sec = ("Shoham, S. & Mizrachi, D. (2001). Library anxiety among undergraduates. The Journal of Academic "
+       "Librarianship, 27(4), 305-319.\nhttps://doi.org/10.1016/S0099-1333(01)00216-6\nŚwigoń, M. (2011). Library "
+       "anxiety among Polish students. Library & Information Science Research, 33(2), 144-150.\n"
+       "Lee, S. A. (2014). Beyond books. Young Adults. Available: https://www.yalsa.ala.org/jrlya/2014/05/the-histor\n"
+       "y-and-evolution/")
+parts = extract.split_entries(sec)
+ok(len(parts) == 3 and parts[1].startswith("Świgoń"), f"라틴 확장 글자 성도 새 항목(실제 {len(parts)}건)")
+ok(parts[2].endswith("the-history-and-evolution/"), "줄 끝에서 접힌 주소를 띄우지 않고 잇는다")
+ok(extract._is_conv_heading_line("• 국문 참고자료의 영어 표기"), "'국문 참고자료의 영어 표기' 표제")
+ok(main._author_spell_note({"lang": "west", "authors": ["Dioris, K. A."]},
+                           {"authors": ["Doris, Konstantinos-Anastasios"], "source": "Crossref"}),
+   "저자 철자 확인 비고(Dioris ↔ Doris)")
+ok(not main._author_spell_note({"lang": "west", "authors": ["Smith, J."]},
+                               {"authors": ["Brown, A."], "source": "Crossref"}), "전혀 다른 이름은 철자 비고 아님")
+
 print(f"\n전체 {_PASS}건 통과")

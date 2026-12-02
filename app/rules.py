@@ -208,6 +208,11 @@ def _detect_type(text: str, e: dict) -> str:
     # APA 머리 '저자 (연도).'만 뗀다 — Chicago 꼴 '… Advances in Consumer Research 13 (1987): 208-212.'의
     # '(1987):'는 수록지 뒤라 떼면 학술지 단서까지 사라진다
     t_rest = re.sub(r"^.{0,200}?\(\s*(?:18|19|20)\d{2}[^)]{0,20}\)\s*\.", "", t, count=1)
+    # 서양 단행본의 '발행지(, 주): 출판사.'로 끝나면 단행본 — 서명 속 Research를 학술지 단서로 읽어
+    # 'Library Anxiety: Theory, Research, and Applications. Lanham, MD: Scarecrow Press.'를 학술지로
+    # 보고 서명을 문장식으로 낮췄다(2026-12-02)
+    if re.search(r"\.\s+[A-Z][A-Za-z\.\s]{1,25}(?:,\s*[A-Z]{2})?\s*:\s*[A-Z][A-Za-z&\.\s\-']{1,60}\.?\s*$", t_rest):
+        return "book"
     if re.search(r"(학회지|학보|저널|논집|논총|연구\s*[,\.]|Journal|Review|Quarterly|Research|Bulletin|Proceedings)[\s,\.]", t_rest):
         return "journal"
     if re.search(r"제?\s*\d{1,3}\s*권\s*제?\s*\d{1,3}\s*호", t):
@@ -348,7 +353,11 @@ def _split_authors(s: str, lang: str) -> list[str]:
         authors, i = [], 0
         while i < len(parts):
             nxt = parts[i + 1] if i + 1 < len(parts) else ""
-            if re.fullmatch(r"(?:[A-Z]\.?\s*)+(?:Jr\.?|Sr\.?)?", nxt):
+            # 이름 두문자 'J. A.'·'JA' — 점 없는 대문자 넷 이상('UNESCO')이나 약어 기관 뒤의 약어
+            # ('IFLA & UNESCO')는 두문자가 아니라 둘째 기관이다('IFLA, U.'로 깨지던 문제, 2026-12-02)
+            if re.fullmatch(r"(?:[A-Z]\.?\s*)+(?:Jr\.?|Sr\.?)?", nxt) and (
+                    "." in nxt or (len(re.sub(r"[^A-Z]", "", nxt)) <= 3
+                                   and not re.fullmatch(r"[A-Z]{2,}", parts[i]))):
                 authors.append(parts[i] + ", " + nxt.rstrip("."))
                 i += 2
             elif re.fullmatch(r"[A-Z][a-z]+(?:[\s\-][A-Za-z][a-z]+)+", nxt) or \
@@ -381,18 +390,30 @@ def _norm_journal_rest(rest: str) -> str:
     # '1-3학년'으로 바꾸던 문제(2026-09-21 실측)
     rest = re.sub(r"(\d+)\s*[-–~]\s*(\d+)\s*(?:쪽|면|p\b)?(?=\.?\s*$)", r"\1-\2", rest)
     rest = re.sub(r"(\d)\s*,?\s*\(\s*(\d{1,3})\s*\)", r"\1(\2)", rest)
+    # 간행물명 뒤 마침표 'Library & Information Science Research. 18(2), 151-163' → 쉼표
+    # (한국문헌정보학회 편집위원회 메모, 60(4) 2026-12-02)
+    rest = re.sub(r"([A-Za-z가-힣\)])\.\s+(\d{1,4}\(\d{1,3}\)\s*,\s*\d)", r"\1, \2", rest)
     rest = re.sub(r"\s{2,}", " ", rest)
     return rest
 
 
+# 쉼표가 든 학술지명 'The Library Quarterly: Information, Community, Policy, 67(4), 372-389' —
+# 문장 경계 바로 뒤에서 시작하고 콜론이 든 이름만 받는다(일반 꼴은 _J_TAIL이 쉼표에서 끊는다)
+_J_TAIL_COMMA = re.compile(
+    r"\.\s+(?P<cont>[A-Z][^.]{2,80}?:[^.]{2,60}?),\s*(?P<vol>\d{1,4})\s*(?:\((?P<iss>\d{1,3})\))?\s*,\s*"
+    r"(?P<pg>\d{1,5}\s*[-–]\s*\d{1,5}|\d{1,5})\s*\.?\s*$")
+
+
 # 학술지명은 마침표를 넘지 않도록 클래스에서 '.' 제외(콜론은 부제 허용)
+# 길이는 100자까지 — 60자로 묶으면 'Journal of the Korean Biblia Society for Library and Information
+# Science'(61자)가 앞에서 잘려 'Journ. Al of …', 'Journal of t. He …'로 깨졌다(2026-12-02)
 _J_TAIL = re.compile(
-    r"(?P<cont>[가-힣A-Za-z一-鿿&::\-·\s]{2,60}?)[,\s]+(?P<vol>\d{1,4})\s*(?:\((?P<iss>\d{1,3})\))?\s*[,::\s]\s*"
+    r"(?P<cont>[가-힣A-Za-z一-鿿&::\-·\s]{2,100}?)[,\s]+(?P<vol>\d{1,4})\s*(?:\((?P<iss>\d{1,3})\))?\s*[,::\s]\s*"
     r"(?P<pg>(?:paper\s*\d+|e\d{3,7}|\d{1,5}\s*[-–]\s*\d{1,5}|\d{1,5}))\s*\.?\s*$", re.I)
 
 # 면수 없는 학술지(온라인 저널 등): 간행물명 권(호)만
 _J_TAIL_NOPG = re.compile(
-    r"(?P<cont>[가-힣A-Za-z一-鿿&::\-·\s]{2,60}?)[,\s]+(?P<vol>\d{1,4})\s*\((?P<iss>\d{1,3})\)\s*[,\.]?\s*$")
+    r"(?P<cont>[가-힣A-Za-z一-鿿&::\-·\s]{2,100}?)[,\s]+(?P<vol>\d{1,4})\s*\((?P<iss>\d{1,3})\)\s*[,\.]?\s*$")
 
 _KNOWN_CITIES = {
     "서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "파주", "고양", "수원", "성남", "청주",
@@ -425,12 +446,17 @@ def _fill_fields(e: dict):
     year = re.sub(r"[a-z]$", "", e.get("year", ""))
     if year and re.match(r"\d{4}$", year):
         # 나머지 텍스트에서 이미 파악된 연도 표기는 제거(중복 방지)
-        rest = re.sub(r"[,\s\(]+" + year + r"[a-z]?[\)\.::]?\s*", " ", rest).strip()
+        # 쉼표, 마침표, 여는 괄호 뒤에 홀로 선 연도만 — 제목 속 연도 'IFLA-UNESCO Public Library Manifesto
+        # 2022', 학술대회 이름의 '2017년도 …', '2017 International …'까지 지우던 문제(2026-12-02).
+        # 마침표 뒤 연도를 지울 때는 마침표를 남긴다(제목과 수록지 경계)
+        rest = re.sub(r"(?:([,\.])\s*|\s*\()" + year + r"[a-z]?(?=\s*(?:[\)\.,::;]|$))[\)\.::]?\s*",
+                      lambda m: ". " if m.group(1) == "." else " ", rest).strip()
         rest = re.sub(r"\s{2,}", " ", rest)
 
     if t == "journal":
         rest_n = _norm_journal_rest(rest)
-        m = _J_TAIL.search(rest_n)
+        mc = _J_TAIL_COMMA.search(rest_n)
+        m = mc if mc and "," in mc.group("cont") else _J_TAIL.search(rest_n)
         m2 = None if m else _J_TAIL_NOPG.search(rest_n)
         if m or m2:
             mm = m or m2
@@ -482,7 +508,16 @@ def _fill_fields(e: dict):
             remainder = (remainder or "").strip().rstrip(".,")
             if title_fixed:
                 remainder = rest.strip().rstrip(".,")
+            # 나머지가 제목으로 시작하면 제목을 뺀다 — 편집서의 장 'Title (G-LAS). In: 편자 (eds), 서명.
+            # Springer.'는 문장 자르기가 실패해 나머지가 통째로 남아 제목을 두 번 찍었다(2026-12-02)
+            tt = (e.get("title") or "").strip().rstrip(".")
+            if tt and remainder.startswith(tt):
+                remainder = remainder[len(tt):].lstrip(" .,")
             pm = re.match(r"(?P<a>[^,::]+),\s*(?P<b>[^,::]+)$", remainder)
+            # '출판사, 출판지'(Chicago식)로 볼 때 숫자가 든 조각은 빼다 — 'AI and Ethics, 1-18'이나
+            # '17th International Conference, ICWE'를 '1-18: AI and Ethics'로 뒤집었다(2026-12-02)
+            if pm and (re.search(r"\d", pm.group("b")) or re.match(r"\d", pm.group("a").strip())):
+                pm = None
             if pm and len(pm.group("b").split()) <= 2:
                 e["publisher"] = pm.group("a").strip()
                 e["place"] = pm.group("b").strip()

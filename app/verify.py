@@ -1504,6 +1504,27 @@ def verify_entry(client: httpx.Client, entry: dict) -> dict:
 
     # ---- 3-b) 해외 단행본: 카카오 책(국내 유통 해외서) — 지금까지는 '오프라인 자료'로 전부
     #      생략했다. 수록이 부분적이라 못 찾아도 '미발견'이 아니라 생략(skipped)으로 둔다.
+    # 편집서의 장('Title. In: 편자 (eds), 서명. Springer.')은 Crossref에 book-chapter로 DOI가 있다 —
+    # 단행본처럼 카카오 책만 보면 '오프라인 자료'로 넘어가 저자 오기(Dioris → Doris)와 빠진 DOI를
+    # 못 잡았다(한국문헌정보학회 편집위원회 메모, 60(4) 2026-12-02)
+    if etype == "book" and lang == "west" and re.search(
+            r"(?:^|[\.\s])In\s*:?\s+[A-Z][^()]{0,80}\(\s*[Ee]ds?\.?\s*\)", entry.get("raw") or ""):
+        best, e_c = _safe(_crossref_search, client, entry)
+        lookup_err |= e_c
+        if best:
+            meta = _meta_from_crossref(best)
+            # 장의 '출판사'는 원고가 'In: 편자 (eds), 서명. 출판사'로 적는 자리라 Crossref 발행처로 바꾸라
+            # 하지 않는다. 연도는 온라인 선공개(2016)와 책 발행(2017)이 한 해씩 갈리므로 1년 차이는 둔다
+            meta.pop("publisher", None)
+            ym = re.match(r"\d{4}", entry.get("year") or "")
+            if ym and meta.get("year") and abs(int(meta["year"][:4]) - int(ym.group())) <= 1:
+                meta["year"] = ""
+            result.update(status="verified", source="Crossref",
+                          detail=f"Crossref 대조 성공(제목 일치 {best.get('_sim', 0):.0%})"
+                                 + (f" · DOI 발견: {best.get('DOI', '')}" if best.get("DOI") else ""),
+                          found_doi=best.get("DOI", ""), meta=meta)
+            return result
+
     if etype == "book" and verify_kr.kr_api_status().get("kakao"):
         kr, e_kk = _safe(verify_kr.kakao_book_search, client, entry.get("title", ""),
                          (entry.get("authors") or [""])[0], entry.get("year", ""))

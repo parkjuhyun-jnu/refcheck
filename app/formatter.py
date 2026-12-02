@@ -376,6 +376,69 @@ def is_standalone_doc(e: dict) -> bool:
 
 # ---------------------------------------------------------------- 형식 변환
 
+_SENTENCE_TYPES = ("journal", "conference")
+
+
+def lower_common_title_words(entries: list[dict]) -> int:
+    """문장식으로 써야 할 서양 논문명 속 일반어 대문자를 같은 목록의 쓰임새로 낮춘다.
+
+    sentence_case는 내용어가 거의 다 대문자일 때만 문장식으로 바꾸므로, 'Library Anxiety among
+    international students'처럼 섞인 제목은 'Anxiety'가 고유명사인지 몰라 그대로 둔다. 한국문헌정보학회
+    편집위원회는 이를 'Library anxiety among international students'로 고치라고 했다(60(4), 2026-12-02).
+    같은 목록의 다른 논문명에 소문자로 쓰인 낱말('library anxiety')은 일반어로 보고 낮춘다.
+    고유명사 묶음은 건드리지 않는다: 대문자 낱말이 셋 넘게 이어진 것, 괄호 약어가 뒤따르는 것
+    ('Greek Library Anxiety Scale (G-LAS)'), 소유격 뒤('Bostick's Library Anxiety Scale').
+    반환값은 고친 항목 수.
+    """
+    lower_seen: set[str] = set()
+    for e in entries:
+        if e.get("lang") == "west" and e.get("type") in _SENTENCE_TYPES:
+            for w in re.findall(r"(?<![A-Za-z])[a-z][a-z\-]{2,}", e.get("title") or ""):
+                lower_seen.add(w)
+    changed = 0
+    for e in entries:
+        if e.get("lang") != "west" or e.get("type") not in _SENTENCE_TYPES:
+            continue
+        title = e.get("title") or ""
+        words = title.split()
+        if len(words) < 3:
+            continue
+        out = list(words)
+        i = 1
+        while i < len(words):
+            if not re.fullmatch(r"[A-Z][a-z][a-z\-]*[,;]?", words[i]):
+                i += 1
+                continue
+            j = i
+            while j < len(words) and re.fullmatch(r"[A-Z][a-z][a-z\-]*[,;]?", words[j]):
+                j += 1
+            run = words[i:j]
+            prev = words[i - 1]
+            follows_acr = j < len(words) and re.match(r"\([A-Z][A-Z0-9\-]+\)", words[j])
+            if len(run) <= 3 and not follows_acr and not re.search(r"['’]s$", prev) \
+                    and not prev.endswith((":", "?", "!", ".")) \
+                    and all(re.sub(r"[,;]$", "", w).lower() in lower_seen for w in run):
+                for k in range(i, j):
+                    out[k] = words[k][0].lower() + words[k][1:]
+            i = j
+        new = " ".join(out)
+        if new != title:
+            e["title"] = new
+            changed += 1
+    return changed
+
+
+def thesis_institution(inst: str) -> str:
+    """국내 학위논문의 학위수여기관은 대학 이름까지만 — 공통기준 4)(1) '학위명, 학위수여기관명'
+    (예: '박사학위논문, 경기대학교.'). 원고의 '경기대학교 대학원 문헌정보학과'를 한국문헌정보학회
+    편집위원회가 '경기대학교'로 고쳤다(60(4), 2026-12-02). 대학원대학교, 독립 대학원은 그대로.
+    """
+    inst = (inst or "").strip()
+    m = re.match(r"(\S*?(?:대학원대학교|대학교))(?=[\s,(]|$)", inst) or \
+        re.match(r"(\S+대학원)(?=[\s,(]|$)", inst)
+    return m.group(1) if m else inst
+
+
 def format_entry(e: dict, org: str = "") -> str:
     """구조화된 문헌 → 문편협 기준 참고문헌 문자열.
 
@@ -410,7 +473,10 @@ def format_entry(e: dict, org: str = "") -> str:
             # 학위논문도 단행본과 같이 다룬다 — 학회 원고형식 예시
             # 'Functional Requirements for Bibliographic Records: Final Report.'도
             # Title Case다. 문장식으로 낮추면 고유명사(Australia 등)까지 뭉개진다.
-            title = title_case(title)
+            # 편집서의 장('Title. In: 편자 (eds), 서명.')은 장 제목이라 원고대로 둔다(2026-12-02)
+            if not (t == "book" and re.search(r"(?:^|[\.\s])In\s*:?\s+[A-Z][^()]{0,80}\(\s*[Ee]ds?\.?\s*\)",
+                                              (e.get("publisher") or "") + " " + (e.get("raw") or ""))):
+                title = title_case(title)
             container = title_case(container)
         elif t == "web" and is_standalone_doc(e):
             # 기관이 낸 기준 문서·선언문(Framework·Manifesto·Guidelines 등)은 누리집에 올라 있어도
@@ -456,7 +522,12 @@ def format_entry(e: dict, org: str = "") -> str:
         if e.get("doi"):
             parts.append(f"https://doi.org/{e['doi']}")
         elif e.get("url"):
-            parts.append(e["url"])
+            # 원고가 'Available:'을 붙인 온라인 학술지 논문은 그대로 둔다 — 공통기준 (6) 예시
+            # 'Wilson, T. D. (2000). … 5(3). Available: https://doaj.org/…'와 한국문헌정보학회지 60(4)
+            # 게재본 'Lee, S. A. (2014). … Young Adults. Available: https://…'(2026-12-02)
+            pre = "Available: " if west and re.search(r"Available\s*:\s*" + re.escape(e["url"][:30]),
+                                                      e.get("raw") or "") else ""
+            parts.append(pre + e["url"])
 
     elif t == "book":
         head()
@@ -481,7 +552,10 @@ def format_entry(e: dict, org: str = "") -> str:
             deg = deg or "Thesis"
         else:
             deg = deg or "학위논문"
-        seg = f"{deg}, {e.get('institution', '')}".rstrip(", ")
+        inst = e.get("institution", "")
+        if not west:
+            inst = thesis_institution(inst)
+        seg = f"{deg}, {inst}".rstrip(", ")
         if west and e.get("country"):
             seg += f", {e['country']}"
         parts.append(seg + ".")
@@ -528,7 +602,9 @@ def format_entry(e: dict, org: str = "") -> str:
         head()
         if authors:
             parts.append(f"{title}.")
-        seg = container
+        # 'Paper presented at …'은 서술구라 Title Case로 올리지 않는다(게재본 'Paper presented at the
+        # Annual Meeting of …', 2026-12-02)
+        seg = re.sub(r"^(Paper|Poster)\s+Presented\s+at\b", lambda m: m.group(1) + " presented at", container)
         if e.get("pages"):
             seg += f", {e['pages']}"
         if seg:
@@ -605,6 +681,11 @@ def format_entry(e: dict, org: str = "") -> str:
         # 'Functional Requirements for Bibliographic Records: Final Report. Available: http://…'.
         # 학술지 논문은 'DOI 또는 URL'을 그대로 적으므로 붙이지 않는다.
         prefix = "Available: " if lang != "ko" and t not in ("journal", "newspaper") else ""
+        if lang == "ko" and t not in ("journal", "newspaper") and \
+                re.search(r"출처\s*[:：]\s*" + re.escape(e["url"][:30]), e.get("raw") or ""):
+            # 원고가 '출처:'를 붙인 국문 온라인 자료는 그대로 둔다 — 구조화가 웹 문서를 단행본으로 보면
+            # 접두어가 사라졌다(책과사회연구소 (2024) … 출처: https://…, 한국문헌정보학회지 60(4) 게재본)
+            prefix = "출처: "
         parts.append(prefix + e["url"])
 
     s = " ".join(p for p in parts if p and p.strip())
@@ -613,6 +694,9 @@ def format_entry(e: dict, org: str = "") -> str:
     # 들어간다(예: 10.26589/jockle..103.202501.7). 여기서 뭉개면 링크가 깨진다(실측).
     toks = re.split(r"(https?://\S+|\b10\.\d{4,9}/\S+)", s)
     s = "".join(t if i % 2 else re.sub(r"\.\s*\.", ".", t) for i, t in enumerate(toks))
+    # 물음표나 느낌표로 끝난 제목 뒤에 마침표를 또 찍지 않는다('Is library anxiety important?.' → '?')
+    toks = re.split(r"(https?://\S+|\b10\.\d{4,9}/\S+)", s)
+    s = "".join(t if i % 2 else re.sub(r"([?!])\.(?=\s|$)", r"\1", t) for i, t in enumerate(toks))
     return s.strip()
 
 

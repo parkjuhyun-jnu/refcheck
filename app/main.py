@@ -81,7 +81,7 @@ app = FastAPI(title="참고문헌 검증 서비스",
 # 화면(index.html)과 프로그램의 버전이 어긋난 채 배포되면 새 기능이 조용히 무시된다.
 # 두 파일에 같은 값을 두고 /api/status에서 대조해 관리자 화면에 경고를 띄운다.
 # 기능을 추가·변경할 때 main.py와 index.html의 APP_VERSION을 함께 올릴 것.
-APP_VERSION = "2026.12.02-02"
+APP_VERSION = "2026.12.02-03"
 
 APP_DIR = Path(__file__).parent
 JOBS: dict[str, dict] = {}
@@ -721,6 +721,32 @@ def _page_check_note(entry: dict, meta: dict | None) -> list[str]:
     return []
 
 
+def _author_spell_note(entry: dict, meta: dict | None) -> list[str]:
+    """서양 저자 성의 철자가 공식 서지와 조금 다를 때 확인 비고 — 'Dioris' ↔ Crossref 'Doris'.
+
+    한국문헌정보학회 편집위원회가 본문, 표, 목록의 'Dioris'를 'Doris'로 고치라고 했다(60(4),
+    2026-12-02). 저자 표기는 발행본이 전거라 자동 교정은 하지 않고, 한두 글자만 다른 성(오타로
+    보이는 것)만 알린다. 국문 문헌과 국문의 영문 표기는 로마자 표기가 여럿이라 대상이 아니다.
+    """
+    import difflib
+    if not meta or entry.get("lang") != "west" or entry.get("is_en_conversion"):
+        return []
+    cur = [re.sub(r"[^a-z]", "", (a.split(",")[0] if "," in a else a.split()[-1]).lower())
+           for a in (entry.get("authors") or []) if a.strip()]
+    reg_full = [a for a in (meta.get("authors") or []) if a.strip()]
+    reg = [re.sub(r"[^a-z]", "", (a.split(",")[0] if "," in a else a.split()[-1]).lower()) for a in reg_full]
+    out = []
+    for k, c in enumerate(cur[:6]):
+        if not c or k >= len(reg) or not reg[k] or c == reg[k] or c in reg:
+            continue
+        r = reg[k]
+        if difflib.SequenceMatcher(None, c, r).ratio() >= 0.75 and abs(len(c) - len(r)) <= 2:
+            shown = (entry.get("authors") or [""])[k].split(",")[0]
+            out.append(f"저자 철자 확인: 원고 {shown} / {meta.get('source') or '등록 서지'} "
+                       f"{reg_full[k].split(',')[0]} — 본문 인용과 표의 표기도 함께 확인")
+    return out
+
+
 def _build_suggestions(entry: dict, meta: dict | None) -> list[dict]:
     """검증에서 매칭된 정규 서지(meta)와 파싱 결과의 차이 → 필드별 수정 제안."""
     if not meta:
@@ -1090,6 +1116,8 @@ def _process_file(filename: str, data: bytes, options: dict, progress) -> dict:
         entries = [rules.structure_entry(r) for r in raws]
     for e in entries:  # 구조화가 놓친 학위 종류·수여기관·DOI를 원문에서 복구
         rules.backfill_from_raw(e)
+    # 서양 논문명 속 일반어 대문자('Library Anxiety among …')를 같은 목록의 쓰임새로 낮춘다
+    formatter.lower_common_title_words(entries)
     if conv_flag_by_idx and len(entries) == len(raws):
         # 소절 표제 기반 플래그를 항목까지 전달 — crosscheck·정렬·그룹핑이 우선 사용
         for e, is_conv in zip(entries, conv_flag_by_idx):
@@ -1125,7 +1153,7 @@ def _process_file(filename: str, data: bytes, options: dict, progress) -> dict:
                 e["doi"] = v["found_doi"]
             _drop_resolved_notes(e, v)
             sugg = _build_suggestions(e, v.get("meta"))
-            pnote = _page_check_note(e, v.get("meta"))
+            pnote = _page_check_note(e, v.get("meta")) + _author_spell_note(e, v.get("meta"))
             if pnote:
                 page_notes_by_idx[i] = pnote
             if sugg:
@@ -1450,7 +1478,8 @@ def _summary_from(items: list[dict], crosscheck: dict | None) -> dict:
         "crosscheck_issues": (len(crosscheck["cited_not_listed"]) +
                               len(crosscheck["listed_not_cited"]) +
                               len(crosscheck.get("conversion_missing") or []) +
-                              len(crosscheck.get("law_cite_form") or [])) if crosscheck else 0,
+                              len(crosscheck.get("law_cite_form") or []) +
+                              len(crosscheck.get("cite_form") or [])) if crosscheck else 0,
     }
 
 
