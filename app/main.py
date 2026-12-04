@@ -25,6 +25,7 @@ import compare as compare_mod
 import cost as cost_mod
 import crosscheck as cc_mod
 import extract
+import fieldmatch
 import feedback as feedback_mod
 import formatter
 import history as history_mod
@@ -81,7 +82,7 @@ app = FastAPI(title="참고문헌 검증 서비스",
 # 화면(index.html)과 프로그램의 버전이 어긋난 채 배포되면 새 기능이 조용히 무시된다.
 # 두 파일에 같은 값을 두고 /api/status에서 대조해 관리자 화면에 경고를 띄운다.
 # 기능을 추가·변경할 때 main.py와 index.html의 APP_VERSION을 함께 올릴 것.
-APP_VERSION = "2026.12.02-03"
+APP_VERSION = "2026.12.04-01"
 
 APP_DIR = Path(__file__).parent
 JOBS: dict[str, dict] = {}
@@ -1139,6 +1140,8 @@ def _process_file(filename: str, data: bytes, options: dict, progress) -> dict:
     suggestions_by_idx: dict[int, list[dict]] = {}
     autofix_notes_by_idx: dict[int, list[str]] = {}
     page_notes_by_idx: dict[int, list[str]] = {}
+    # 문헌 판정(일치, 부분 일치, 미확인)과 항목별 대조 — 자동 교정 전의 원고 값으로 견준다
+    match_by_idx: dict[int, dict | None] = {}
     if options.get("verify"):
         # 가장 오래 걸리는 구간 — 몇 건째 조회 중인지 실시간으로 알린다
         def _verify_progress(done: int, total: int):
@@ -1147,6 +1150,10 @@ def _process_file(filename: str, data: bytes, options: dict, progress) -> dict:
         progress(f"실존·윤리 검증 (KCI·RISS·Crossref 등 14개 정보원, {len(entries)}건)", filename)
         verify_results = verify_mod.verify_entries(entries, progress_cb=_verify_progress)
         for i, (e, v) in enumerate(zip(entries, verify_results)):
+            try:
+                match_by_idx[i] = fieldmatch.compare(e, v)
+            except Exception:
+                match_by_idx[i] = None   # 대조 표시는 부가 기능 — 실패해도 검사 흐름을 막지 않는다
             if v.get("status") != "verified":
                 continue  # mismatch 등 불확실 매칭의 서지는 교정·DOI 반영에 사용하지 않음
             if v.get("found_doi") and not e.get("doi"):
@@ -1260,6 +1267,7 @@ def _process_file(filename: str, data: bytes, options: dict, progress) -> dict:
                 "name_notes": name_notes_by_idx.get(i, []),
                 "changed": _norm_for_compare(e.get("raw")) != _norm_for_compare(formatted),
                 "verify": verify_results[i] if verify_results else None,
+                "match": match_by_idx.get(i),
                 "suggestions": suggestions_by_idx.get(i, []),
                 "entry": {k: e.get(k, "") for k in
                           ("authors", "year", "title", "container", "volume", "issue",
@@ -1302,6 +1310,7 @@ def _process_file(filename: str, data: bytes, options: dict, progress) -> dict:
                 "type": e.get("type", ""),
                 "changed": _norm_for_compare(e.get("raw")) != _norm_for_compare(r.get("formatted")),
                 "verify": verify_results[i] if verify_results and 0 <= i < len(verify_results) else None,
+                "match": match_by_idx.get(i),
                 "suggestions": suggestions_by_idx.get(i, []),
                 "entry": {k: e.get(k, "") for k in
                           ("authors", "year", "title", "container", "volume", "issue",
@@ -1473,6 +1482,10 @@ def _summary_from(items: list[dict], crosscheck: dict | None) -> dict:
         "retracted": sum(1 for it in items
                          if ((it.get("verify") or {}).get("retraction") or {}).get("severe")),
         "suspect": sum(1 for it in items if (it.get("verify") or {}).get("status") == "suspect"),
+        # 카피킬러식 문헌 판정 — 일치, 부분 일치(같은 문헌을 찾았으나 어긋난 항목), 미확인(정보원 미발견)
+        "match_valid": sum(1 for it in items if (it.get("match") or {}).get("verdict") == "valid"),
+        "match_partial": sum(1 for it in items if (it.get("match") or {}).get("verdict") == "partial"),
+        "unconfirmed": sum(1 for it in items if (it.get("match") or {}).get("verdict") == "unconfirmed"),
         "suggestions": sum(len(it.get("suggestions") or []) for it in items),
         "tips": sum(len(it.get("tips") or []) for it in items),
         "crosscheck_issues": (len(crosscheck["cited_not_listed"]) +
@@ -2277,6 +2290,26 @@ def quick_check(request: Request, q: str = Form("")):
     return quick_mod.quick_lookup(q[:300])
 
 
+@app.post("/api/split_refs")
+def split_refs(text: str = Form("")):
+    """붙여넣은 참고문헌의 접힌 줄을 문헌 단위로 다시 나눈다('줄바꿈 정리').
+
+    PDF에서 복사한 목록은 한 문헌이 여러 줄로 접혀 들어와, 한 줄을 한 건으로 세면 건수가
+    틀리고 짧은 줄('5(3), 1-20.')은 빠졌다. 원고 파일 처리와 같은 extract.split_entries로 나눈다.
+    외부 조회 없이 글자만 다루므로 접근 코드 없이 쓴다(카피킬러 '줄바꿈 정리' 참고, 2026-12-04).
+    """
+    text = (text or "")[:100_000]
+    lines = []
+    for ln in text.splitlines():
+        s = ln.strip()
+        if re.fullmatch(r"(?:참\s*고\s*문\s*헌|references?|bibliography|참고자료)\s*:?", s, re.I):
+            continue   # 표제 줄
+        lines.append(s)
+    entries = [re.sub(r"^\s*(?:\[\d+\]|\(\d+\)|\d+[.)])\s*", "", e).strip()
+               for e in extract.split_entries("\n".join(lines))]
+    return {"ok": True, "entries": [e for e in entries if e]}
+
+
 # ================================================================ 규정 Q&A
 QA_LOG_PATH = APP_DIR / "qa_log.json"
 _QA_LOG_LOCK = threading.Lock()
@@ -2362,6 +2395,10 @@ def reverify_item(job_id: str, request: Request, file_idx: int = Form(...),
         return JSONResponse({"ok": False, "message": err}, status_code=400)
 
     it["verify"] = v
+    try:
+        it["match"] = fieldmatch.compare(entry, v)
+    except Exception:
+        it["match"] = None
     # 확인된 식별자를 항목에 반영 — RIS·BibTeX 내보내기와 이력에 실리는 통로
     if v.get("status") == "verified" and v.get("found_doi") \
             and not (it.get("entry") or {}).get("doi"):

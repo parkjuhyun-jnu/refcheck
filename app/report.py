@@ -136,6 +136,8 @@ def _certificate_page(doc: Document, result: dict):
         ("실존 확인(통과)", f"{verified}건"),
         ("미확인·불일치 (서지 오류 또는 DB 미수록 — 허위 아님)", f"{warn}건"),
         ("실존 의심 (다중 국제 DB 미발견)", f"{s.get('suspect', 0)}건"),
+        ("문헌 판정: 일치 / 부분 일치 / 미확인",
+         f"{s.get('match_valid', 0)} / {s.get('match_partial', 0)} / {s.get('unconfirmed', 0)}건"),
         ("철회(Retraction) 문헌 인용", f"{s.get('retracted', 0)}건"),
         ("서지 교정 제안", f"{s.get('suggestions', 0)}건"),
         ("검증 대조 생략", f"{skipped}건"),
@@ -212,6 +214,16 @@ def build_result_docx(result: dict) -> bytes:
         p = doc.add_paragraph()
         r = p.add_run(f"⚠ 다중 DB 미발견(실존 의심) 문헌 {s['suspect']}건 — AI 생성 인용·서지 오류 가능성을 확인하세요.")
         r.font.color.rgb = _WARN
+    if s.get("unconfirmed") or s.get("match_partial"):
+        p = doc.add_paragraph()
+        parts = []
+        if s.get("unconfirmed"):
+            parts.append(f"정보원에서 찾지 못한 미확인 문헌 {s['unconfirmed']}건")
+        if s.get("match_partial"):
+            parts.append(f"같은 문헌을 찾았으나 서지가 일부 다르게 적힌 부분 일치 문헌 {s['match_partial']}건")
+        r = p.add_run("⚠ " + ", ".join(parts) + "이 있습니다. 미확인 문헌에는 AI가 만든 가짜 출처나 오탈자가 "
+                      "섞여 있을 수 있습니다(정보원에 수록되지 않은 자료도 미확인으로 표시됩니다).")
+        r.font.color.rgb = _AMBER
 
     # ── 최종 목록
     sec += 1
@@ -324,6 +336,15 @@ def build_result_docx(result: dict) -> bytes:
                 lab.font.color.rgb = _WARN
             row.cells[2].paragraphs[0].add_run(v.get("source", "") or "-").font.size = Pt(9)
             row.cells[3].paragraphs[0].add_run(_verify_detail_full(v)).font.size = Pt(9)
+            m = item.get("match") or {}
+            if m.get("verdict") == "partial":
+                bad = [f for f in m.get("fields") or [] if f.get("state") in ("diff", "absent")]
+                txt = " / ".join(f"{f['label']}: 원고 {f.get('mine') or '(없음)'} → {m.get('source') or '정보원'} "
+                                 f"{f.get('off') or '(없음)'}" + (f" ({f['note']})" if f.get("note") else "")
+                                 for f in bad) or "정보원 서지와 일부 다름"
+                pr = row.cells[3].add_paragraph().add_run("부분 일치 — " + txt)
+                pr.font.size = Pt(8.5)
+                pr.font.color.rgb = _AMBER
 
     # ── 교정 제안
     all_sugg = [(i, sg) for i, item in enumerate(items, 1)
