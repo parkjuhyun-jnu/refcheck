@@ -82,7 +82,7 @@ app = FastAPI(title="참고문헌 검증 서비스",
 # 화면(index.html)과 프로그램의 버전이 어긋난 채 배포되면 새 기능이 조용히 무시된다.
 # 두 파일에 같은 값을 두고 /api/status에서 대조해 관리자 화면에 경고를 띄운다.
 # 기능을 추가·변경할 때 main.py와 index.html의 APP_VERSION을 함께 올릴 것.
-APP_VERSION = "2026.12.04-01"
+APP_VERSION = "2026.12.07-01"
 
 APP_DIR = Path(__file__).parent
 JOBS: dict[str, dict] = {}
@@ -925,6 +925,25 @@ def _pair_manuscript_conversions(entries: list[dict]) -> dict[int, int]:
 
 
 RECENT_YEARS = 10  # 최근 문헌 기준 연한
+BIAS_SHARE = 0.4    # 한 저자나 학술지가 이 비율을 넘으면 편향 의심(카피킬러와 같은 40%)
+BIAS_MIN_REFS = 5   # 목록이 이보다 짧으면 편향을 따지지 않는다
+
+
+def _author_key(name) -> str:
+    """저자 편중을 셀 열쇠. 국문은 이름 전체, 로마자는 성 + 이름 첫 글자('Wilson, T. D.' = 'Wilson, Tom')."""
+    name = str(name or "").strip()
+    if not name or fieldmatch._ETAL.search(name):
+        return ""
+    fam, _ = fieldmatch._author_tokens(name)
+    if not fam or fieldmatch._has_hangul(name):
+        return fam
+    if "," in name:
+        given = name.split(",", 1)[1]
+    else:
+        toks = name.split()
+        given = " ".join(t for t in toks if fieldmatch.norm(t) != fam)
+    m = re.search(r"[A-Za-z]", given)
+    return fam + "|" + (m.group(0).lower() if m else "")
 
 
 def _health_report(entries: list[dict], user_name: str) -> dict:
@@ -975,11 +994,44 @@ def _health_report(entries: list[dict], user_name: str) -> dict:
             jn = e["container"].strip()
             journals[jn] = journals.get(jn, 0) + 1
     top_journals = sorted(journals.items(), key=lambda kv: -kv[1])[:5]
-    j_total = sum(journals.values())
 
     types: dict[str, int] = {}
     for e in originals:
         types[e.get("type", "unknown")] = types.get(e.get("type", "unknown"), 0) + 1
+
+    # 최신성: 발행 후 10년 이상 지난 문헌(카피킬러 '출처 표기법 검사'의 최신성 위험과 같은 기준).
+    # 고전, 이론 문헌은 오래돼도 괜찮으므로 오류가 아니라 살펴볼 목록으로 준다.
+    old_items = []
+    for e in originals:
+        m = re.match(r"(\d{4})", e.get("year") or "")
+        if m and int(m.group(1)) <= cur_year - RECENT_YEARS:
+            old_items.append({"year": int(m.group(1)), "raw": (e.get("raw") or "")[:100]})
+    old_items.sort(key=lambda x: x["year"])
+
+    # 저자 편중: 한 저자(공저 포함)가 목록에서 차지하는 비율
+    authors_cnt: dict[str, list] = {}
+    for e in originals:
+        seen = set()
+        for a in e.get("authors") or []:
+            k = _author_key(a)
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            authors_cnt.setdefault(k, [str(a).strip(), 0])[1] += 1
+    n_orig = len(originals)
+    top_authors = sorted(authors_cnt.values(), key=lambda v: -v[1])[:5]
+    top_authors = [{"name": n, "count": c, "share": round(c / n_orig, 3) if n_orig else 0}
+                   for n, c in top_authors if c >= 2]
+
+    # 편향 의심: 한 저자나 한 학술지가 전체 문헌의 40%를 넘음(목록 5건 이상, 3건 이상일 때만)
+    bias = []
+    if n_orig >= BIAS_MIN_REFS:
+        for a in top_authors:
+            if a["count"] >= 3 and a["count"] / n_orig > BIAS_SHARE:
+                bias.append({"kind": "저자", "name": a["name"], "count": a["count"], "share": a["share"]})
+        for jn, c in top_journals:
+            if c >= 3 and c / n_orig > BIAS_SHARE:
+                bias.append({"kind": "학술지", "name": jn, "count": c, "share": round(c / n_orig, 3)})
 
     return {
         "total": len(entries),
@@ -992,10 +1044,16 @@ def _health_report(entries: list[dict], user_name: str) -> dict:
         "recent_ratio": round(recent / len(years), 3) if years else None,
         "duplicates": duplicates,
         "self_cites": self_cites,
+        # 비율은 전체 문헌 기준 — 편향 의심(40%)과 같은 분모로 맞춘다(2026-12-07)
         "top_journals": [{"name": n, "count": c,
-                          "share": round(c / j_total, 3) if j_total else 0}
+                          "share": round(c / n_orig, 3) if n_orig else 0}
                          for n, c in top_journals],
         "types": types,
+        "old_count": len(old_items),
+        "old_items": old_items[:60],
+        "top_authors": top_authors,
+        "bias": bias,
+        "bias_share": BIAS_SHARE,
     }
 
 

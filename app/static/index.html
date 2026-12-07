@@ -756,7 +756,7 @@ code{background:var(--accent-soft);padding:1px 6px;border-radius:5px;font-size:1
 // main.py의 APP_VERSION과 반드시 같아야 한다. 서버에 index.html이 덜 복사됐는지
 // 알아내려고 일부러 손으로 박아 두는 값이라 자동 주입하지 않는다.
 // (test_server.py가 두 값이 어긋나면 실패시킨다)
-const UI_VERSION='2026.12.04-01';
+const UI_VERSION='2026.12.07-01';
 const $=id=>document.getElementById(id);
 let pickedFiles=[], styles=[], currentJob=null, pollTimer=null, etaTimer=null, pollFails=0, poll404=0;
 
@@ -1964,12 +1964,24 @@ function fileBodyHtml(job,idx,viewHid){
       if(hl.year_min) h+=`<span class="chip">연도 ${hl.year_min}~${hl.year_max}</span>`;
       if(hl.recent_ratio!==null&&hl.recent_ratio!==undefined)
         h+=`<span class="chip ${hl.recent_ratio>=0.5?'ok':'amber'}">최근 ${hl.recent_years}년 문헌 ${(hl.recent_ratio*100).toFixed(0)}%</span>`;
+      if(hl.old_count) h+=`<span class="chip amber" title="발행 후 ${hl.recent_years}년 이상 지난 문헌입니다. 고전, 이론 문헌이면 괜찮고, 최신 연구로 바꿀 수 있는지 살펴보세요">${hl.recent_years}년 넘은 문헌 ${hl.old_count}건</span>`;
       if(hl.self_cites) h+=`<span class="chip amber">자기인용 ${hl.self_cites}건</span>`;
+      for(const b of (hl.bias||[]))
+        h+=`<span class="chip warn" title="한 ${esc(b.kind)}가 전체 문헌의 ${Math.round((hl.bias_share||0.4)*100)}%를 넘습니다">${esc(b.kind)} 편향 의심: ${esc(b.name)} ${b.count}건(${(b.share*100).toFixed(0)}%)</span>`;
       if(hl.duplicates&&hl.duplicates.length) h+=`<span class="chip warn">중복 의심 ${hl.duplicates.length}쌍</span>`;
       h+='</div>';
       if(hl.top_journals&&hl.top_journals.length){
         h+='<div class="hint" style="margin-top:4px">자주 인용된 학술지: '
-          +hl.top_journals.map(j=>`${esc(j.name)} ${j.count}건(${(j.share*100).toFixed(0)}%)`).join(' · ')+'</div>';
+          +hl.top_journals.map(j=>`${esc(j.name)} ${j.count}건(${(j.share*100).toFixed(0)}%)`).join(', ')+'</div>';
+      }
+      if(hl.top_authors&&hl.top_authors.length){
+        h+='<div class="hint" style="margin-top:4px">자주 인용된 저자: '
+          +hl.top_authors.map(a=>`${esc(a.name)} ${a.count}건(${(a.share*100).toFixed(0)}%)`).join(', ')+'</div>';
+      }
+      if(hl.old_items&&hl.old_items.length){
+        h+=`<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">${hl.recent_years}년 넘은 문헌 보기 (오래된 순${hl.old_count>hl.old_items.length?', 앞 '+hl.old_items.length+'건':''})</summary>`;
+        for(const o of hl.old_items) h+=`<div class="issue" style="color:var(--muted,#666)">${esc(o.raw)}</div>`;
+        h+='</details>';
       }
       if(hl.duplicates&&hl.duplicates.length){
         for(const d of hl.duplicates)

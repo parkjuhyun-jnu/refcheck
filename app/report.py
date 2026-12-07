@@ -443,10 +443,24 @@ def build_result_docx(result: dict) -> bytes:
             lines.append(f"발행연도 범위: {hl['year_min']} ~ {hl['year_max']}")
         if hl.get("recent_ratio") is not None:
             lines.append(f"최근 {n}년 문헌 비율: {hl['recent_ratio']:.0%} ({hl['recent_count']}건)")
+        if hl.get("old_count"):
+            lines.append(f"발행 후 {n}년 넘은 문헌: {hl['old_count']}건 (고전, 이론 문헌이 아니면 최신 연구로 바꿀 수 있는지 검토)")
         if hl.get("self_cites"):
             lines.append(f"자기인용(사용자 이름 일치): {hl['self_cites']}건")
         for line in lines:
             doc.add_paragraph("· " + line).runs[0].font.size = Pt(9.5)
+        if hl.get("bias"):
+            p = doc.add_paragraph()
+            r = p.add_run(f"편향 의심 (한 저자나 학술지가 전체 문헌의 {hl.get('bias_share', 0.4):.0%} 초과)")
+            r.bold = True
+            r.font.color.rgb = _WARN
+            for b in hl["bias"]:
+                doc.add_paragraph(f"· {b['kind']}: {b['name']} — {b['count']}건 ({b['share']:.0%})").runs[0].font.size = Pt(9)
+        if hl.get("top_authors"):
+            p = doc.add_paragraph()
+            p.add_run("자주 인용된 저자").bold = True
+            for a in hl["top_authors"]:
+                doc.add_paragraph(f"· {a['name']} — {a['count']}건 ({a['share']:.0%})").runs[0].font.size = Pt(9)
         if hl.get("top_journals"):
             p = doc.add_paragraph()
             p.add_run("자주 인용된 학술지").bold = True
